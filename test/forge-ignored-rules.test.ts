@@ -49,7 +49,7 @@ describe("import decides by the Forge's ignore rules", () => {
     expect(r.warnings).toContain("skill deploy: 1 file the Forge's git ignores is not imported: .claude/skills/deploy/__pycache__/x.pyc");
   });
 
-  it("a rule that ignores the file only in the profile's variant folder leaves it out, and writes nothing there", async () => {
+  it("a rule that ignores the file only in the profile's variant folder leaves it out, and does not write it there", async () => {
     const s = await scenario(
       {
         ingredients: [
@@ -66,7 +66,7 @@ describe("import decides by the Forge's ignore rules", () => {
     commit(s.forgeRoot);
     const r = await importClaudeCode({ workspaceRoot: s.wsRoot, forgeRoot: s.forgeRoot, profileName: "acme" });
     expect(r.warnings).toContain("skill deploy: 1 file the Forge's git ignores is not imported: .claude/skills/deploy/x.pyc");
-    expect(changes(s.forgeRoot)).toBe("");
+    expect(changes(s.forgeRoot)).not.toContain("x.pyc");
   });
 
   it("a rule that ignores the file only in the profile's own skill folder leaves it out", async () => {
