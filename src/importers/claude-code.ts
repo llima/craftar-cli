@@ -9,7 +9,7 @@ import { readWorkspaceConfig } from "../core/sync.js";
 import { containRoot, escapeDestinationLine, escapeFileLine, escapeOf, escapeSourceLine, escapingPaths, readForgeFile, readForgeText, type ContainRoot, type Escape, type EscapingPath } from "../core/contain.js";
 import YAML from "yaml";
 import { parseFrontmatter } from "../core/frontmatter.js";
-import { copyForgeForProof, removeProofCopy, scratchWriteRefusal, exists, gitUnheld, listFiles, loadForge, parseYaml, typeFolder, unheldMessage, FORGE_MANIFEST, readIngredientText, forgeIgnore, leftOutOfIngredient, cleanTerminalUnsafe, ignoredPaths, type Forge } from "../core/forge.js";
+import { copyForgeForProof, removeProofCopy, scratchWriteRefusal, exists, gitUnheld, listFiles, loadForge, parseYaml, typeFolder, unheldMessage, FORGE_MANIFEST, readIngredientText, forgeIgnore, leftOutOfIngredient, cleanTerminalUnsafe, ignoredPaths, namedFiles, type Forge } from "../core/forge.js";
 import { writeForgeFile } from "../core/forge-write.js";
 import { manifestWithSections } from "../core/manifest-edit.js";
 import { decodeForScan, findSecrets, isUtf16Text } from "../core/secrets.js";
@@ -456,11 +456,9 @@ async function planImport(opts: ImportOptions, stage: ForgeStage): Promise<{ rep
         }
         if (dropped.length > 0) {
           const paths = dropped.map((f) => cleanTerminalUnsafe(`.claude/skills/${e.name}/${f}`));
-          const shown = paths.slice(0, 3);
-          const more = paths.length > 3 ? `, and ${paths.length - 3} more` : "";
-          const word = paths.length === 1 ? "file" : "files";
+          const { count, list } = namedFiles(paths);
           const verb = paths.length === 1 ? "is" : "are";
-          report.warnings.push(`skill ${e.name}: ${paths.length} ${word} the Forge's git ignores ${verb} not imported: ${shown.join(", ")}${more}`);
+          report.warnings.push(`skill ${e.name}: ${count} the Forge's git ignores ${verb} not imported: ${list}`);
         }
       }
       read(emitted.meta, emitted.files, emitted.scan, (ref) => addRef(refs.base, ref));
@@ -1723,8 +1721,9 @@ async function writeIngredient(
         return `${meta.type}/${name}`;
       }
     }
-    // Check if an existing variant matches the workspace: if so, reuse it instead of overwriting.
-    if (await stage.exists(path.join(variantDir, "ingredient.yaml"))) {
+    // Check if an existing dir-layout skill variant matches the workspace: if so, reuse it instead of overwriting.
+    // This handles the case where a filtered source (ignored files removed) matches an existing variant exactly.
+    if (meta.type === "skill" && meta.layout === "dir" && (await stage.exists(path.join(variantDir, "ingredient.yaml")))) {
       const variantFingerprint = await fingerprintDir(variantDir, stage.reader(), comparedMeta);
       if (variantFingerprint === fingerprint) {
         report.reused.push(`${meta.type}/${name}`);

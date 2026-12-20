@@ -31,27 +31,26 @@ import { allowsTarget, nativeTargetNearMiss } from "./native-targets.js";
 /** Whether the platform folds case for file paths (win32, darwin). */
 const CASE_FOLD = process.platform === "win32" || process.platform === "darwin";
 
+/** The regex flags for case-insensitive matching on CASE_FOLD platforms. */
+const RE_FLAGS = CASE_FOLD ? "i" : "";
+
 /** The pattern for a file inside a skill folder: `(profiles/<p>/)?ingredients/skills/<name>/<file>`. With `i` flag on CASE_FOLD platforms. */
-const SKILL_FILE_PATTERN = CASE_FOLD
-  ? /^(profiles\/[^/]+\/)?ingredients\/skills\/[^/]+\/(.+)$/i
-  : /^(profiles\/[^/]+\/)?ingredients\/skills\/[^/]+\/(.+)$/;
+const SKILL_FILE_PATTERN = new RegExp("^(profiles/[^/]+/)?ingredients/skills/[^/]+/(.+)$", RE_FLAGS);
 
 /** Pattern to check if an entry is under a skills folder (or is a parent directory that could contain skills). */
-const SKILL_FOLDER_PATTERN = CASE_FOLD
-  ? /^(profiles\/[^/]+\/)?ingredients\/skills(\/|$)/i
-  : /^(profiles\/[^/]+\/)?ingredients\/skills(\/|$)/;
+const SKILL_FOLDER_PATTERN = new RegExp("^(profiles/[^/]+/)?ingredients/skills(/|$)", RE_FLAGS);
 
 /** Pattern for profile-scoped parents of skills folders: `profiles/<p>/`, `profiles/<p>/ingredients/`, `profiles/<p>/ingredients/skills/`. */
-const PROFILE_SKILLS_PARENT_PATTERN = CASE_FOLD
-  ? /^profiles\/[^/]+\/(ingredients\/(skills\/)?)?$/i
-  : /^profiles\/[^/]+\/(ingredients\/(skills\/)?)?$/;
+const PROFILE_SKILLS_PARENT_PATTERN = new RegExp("^profiles/[^/]+/(ingredients/(skills/)?)?$", RE_FLAGS);
+
+/** Pattern for the top-level roots: `ingredients/` or `profiles/`. */
+const TOP_ROOTS_PATTERN = new RegExp("^(ingredients|profiles)/$", RE_FLAGS);
 
 /** Whether `entry` (Forge-relative POSIX, possibly with trailing `/` for directories) lies under or is a parent of a skills folder. */
 function isSkillRelated(entry: string): boolean {
-  const q = CASE_FOLD ? entry.toLowerCase() : entry;
-  if (SKILL_FOLDER_PATTERN.test(q)) return true;
-  if (q === "ingredients/" || q === "profiles/") return true;
-  if (PROFILE_SKILLS_PARENT_PATTERN.test(q)) return true;
+  if (SKILL_FOLDER_PATTERN.test(entry)) return true;
+  if (TOP_ROOTS_PATTERN.test(entry)) return true;
+  if (PROFILE_SKILLS_PARENT_PATTERN.test(entry)) return true;
   return false;
 }
 
@@ -641,6 +640,18 @@ export function cleanTerminalUnsafe(text: string): string {
   return text.replace(TERMINAL_UNSAFE_ALL, "");
 }
 
+/**
+ * Format a list of file paths for display: "N file(s), first three, and K more" wording.
+ * Returns `count` as "N file" or "N files" and `list` as the first three paths joined with ", "
+ * plus ", and K more" if there are more than three.
+ */
+export function namedFiles(paths: string[]): { count: string; list: string } {
+  const word = paths.length === 1 ? "file" : "files";
+  const shown = paths.slice(0, 3);
+  const more = paths.length > 3 ? `, and ${paths.length - 3} more` : "";
+  return { count: `${paths.length} ${word}`, list: `${shown.join(", ")}${more}` };
+}
+
 /** How one ignore rule is named in a message (spec 49 §4.2, Ruling 3): no path outside the tree, no control character. */
 export function shownRule(source: string, line: string, pattern: string, commonDir: string | null): string {
   const slashed = (t: string) => {
@@ -813,7 +824,7 @@ const ROOT_DIRS = new Set(["ingredients", "recipes", "profiles"]);
  * A root name as loadForge's `path.join(root, "recipes")` finds it: without case where the disk folds case by default
  * (Windows, macOS), as written elsewhere — so a `Recipes` on Linux, which loadForge never opens, is neither copied nor refused.
  */
-const rootName = (name: string): string => (process.platform === "win32" || process.platform === "darwin" ? name.toLowerCase() : name);
+const rootName = (name: string): string => (CASE_FOLD ? name.toLowerCase() : name);
 
 /**
  * Copy what `loadForge` reads to a scratch directory, for the proof: `craftar.forge.yaml` and the `ingredients`,

@@ -4,7 +4,7 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { containRoot, escapeFileLine, escapeOf, escapeRefusal, escapingRows, readForgeFile, readForgeText, type Escape } from "./contain.js";
 import YAML from "yaml";
-import { loadForge, exists, listFiles, ingredientFiles, cleanTerminalUnsafe, FORGE_MANIFEST, type Forge } from "./forge.js";
+import { loadForge, exists, listFiles, ingredientFiles, cleanTerminalUnsafe, namedFiles, FORGE_MANIFEST, type Forge } from "./forge.js";
 import { lockSchemaFor } from "./native-targets.js";
 import { resolve, substitute, type ParamLayer, type Resolution, type ResolvedIngredient, paramLayer, paramsFor, sectionKey, sectionsFor, listsOf } from "./resolve.js";
 import { climbsOut, hashNormalized, isUtf8, legacyHash, stripBom, toLf } from "./text.js";
@@ -908,11 +908,9 @@ export async function plan(ws: Workspace): Promise<Plan> {
     if (!plannedRefs.has(ing.ref)) continue;
     const forgeRelDir = path.relative(ws.forge.root, ing.dir).split(path.sep).join("/");
     const paths = ing.leftOut.map((f) => cleanTerminalUnsafe(`${forgeRelDir}/${f}`));
-    const shown = paths.slice(0, 3);
-    const more = paths.length > 3 ? `, and ${paths.length - 3} more` : "";
-    const word = paths.length === 1 ? "file" : "files";
+    const { count, list } = namedFiles(paths);
     const verb = paths.length === 1 ? "is" : "are";
-    warnings.push(`${ing.ref}: ${paths.length} ${word} git ignores in the Forge ${verb} not read: ${shown.join(", ")}${more}`);
+    warnings.push(`${ing.ref}: ${count} git ignores in the Forge ${verb} not read: ${list}`);
   }
 
   const missing: Plan["missingParams"] = [];
