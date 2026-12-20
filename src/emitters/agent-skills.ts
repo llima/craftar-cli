@@ -1,4 +1,4 @@
-import { listFiles } from "../core/forge.js";
+import { ingredientFiles } from "../core/forge.js";
 import type { Ingredient } from "../schema/index.js";
 import { TEXT_EXT } from "./claude-code.js";
 import { decodeForScan } from "../core/secrets.js";
@@ -45,7 +45,7 @@ export const agentSkills: Emitter<"agent-skills"> = {
           if (m.layout === "file") {
             out.push(scan(await textFile(ctx, `${dir}/SKILL.md`, await ctx.text(ing, "SKILL.md", t), t, ing.ref, { keepBom: false })));
           } else {
-            for (const f of await listFiles(ing.dir)) {
+            for (const f of await ingredientFiles(ing)) {
               if (f === "ingredient.yaml") continue;
               const path = `${dir}/${f}`;
               if (TEXT_EXT.test(f)) out.push(scan(await textFile(ctx, path, await ctx.text(ing, f, t), t, ing.ref, { keepBom: false })));

@@ -9,7 +9,7 @@ import { readWorkspaceConfig } from "../core/sync.js";
 import { containRoot, escapeDestinationLine, escapeFileLine, escapeOf, escapeSourceLine, escapingPaths, readForgeFile, readForgeText, type ContainRoot, type Escape, type EscapingPath } from "../core/contain.js";
 import YAML from "yaml";
 import { parseFrontmatter } from "../core/frontmatter.js";
-import { copyForgeForProof, removeProofCopy, scratchWriteRefusal, exists, gitUnheld, listFiles, loadForge, parseYaml, typeFolder, unheldMessage, FORGE_MANIFEST, readIngredientText, type Forge } from "../core/forge.js";
+import { copyForgeForProof, removeProofCopy, scratchWriteRefusal, exists, gitUnheld, listFiles, loadForge, parseYaml, typeFolder, unheldMessage, FORGE_MANIFEST, readIngredientText, forgeIgnore, leftOutOfIngredient, cleanTerminalUnsafe, ignoredPaths, namedFiles, trackedPaths, type Forge } from "../core/forge.js";
 import { writeForgeFile } from "../core/forge-write.js";
 import { manifestWithSections } from "../core/manifest-edit.js";
 import { decodeForScan, findSecrets, isUtf16Text } from "../core/secrets.js";
@@ -411,6 +411,7 @@ async function planImport(opts: ImportOptions, stage: ForgeStage): Promise<{ rep
 
   /* ---- skills ---- */
   const skillsDir = path.join(claudeDir, "skills");
+  let anyIgnoreUnchecked = false;
   if (await exists(skillsDir)) {
     // Sorted, so the decision order — and which of two sources is "the later one" — is reproducible (spec 10 §14 Q6).
     for (const e of (await fs.readdir(skillsDir, { withFileTypes: true })).sort((x, y) => x.name.localeCompare(y.name))) {
@@ -421,8 +422,53 @@ async function planImport(opts: ImportOptions, stage: ForgeStage): Promise<{ rep
         if (e.isDirectory()) report.warnings.push(`skill dir ${e.name} has no SKILL.md; skipped`);
         continue;
       }
+      // For dir layout skills, filter out files the Forge's git ignores (spec 1.11.0 upgrade path).
+      // Ask git's rules, not which files the Forge holds: a fresh clone may not have the ignored file.
+      if (emitted.meta.type === "skill" && emitted.meta.layout === "dir") {
+        // Build all candidate paths for this skill's files plus their ingredient.yaml paths
+        const allCandidates: string[] = [];
+        const fileToCandidate = new Map<string, string[]>();
+        // The three candidate folders for this skill (once per skill, not once per file)
+        const candidateFolders = [
+          `ingredients/skills/${e.name}`,
+          `ingredients/skills/${e.name}--${opts.profileName}`,
+          `profiles/${opts.profileName}/ingredients/skills/${e.name}`,
+        ];
+        // Also add the ingredient.yaml paths once per skill
+        const yamlCandidates = candidateFolders.map((f) => `${f}/ingredient.yaml`);
+        allCandidates.push(...yamlCandidates);
+        for (const f of Object.keys(emitted.files)) {
+          const candidates = candidateFolders.map((folder) => `${folder}/${f}`);
+          allCandidates.push(...candidates);
+          fileToCandidate.set(f, candidates);
+        }
+        // Two git calls per skill: ignoredPaths for the candidates (on stdin), trackedPaths for the folders
+        const { ignored: ignoredSet, tracked: trackedSet, unchecked } = await stage.ignoredByRules(allCandidates, candidateFolders);
+        if (unchecked) anyIgnoreUnchecked = true;
+        const dropped: string[] = [];
+        for (const f of Object.keys(emitted.files)) {
+          const candidates = fileToCandidate.get(f)!;
+          // leftOutOfIngredient checks: not ingredient.yaml, not SKILL.md, candidate ignored, folder's yaml not ignored
+          // But also: if any candidate is tracked, the file is not dropped (a tracked file is never ignored)
+          const anyTracked = candidates.some((c) => trackedSet.has(c));
+          if (!anyTracked && candidates.some((c) => leftOutOfIngredient(c, (p) => ignoredSet.has(p)))) {
+            dropped.push(f);
+            delete emitted.files[f];
+            if (emitted.scan[f] !== undefined) delete emitted.scan[f];
+          }
+        }
+        if (dropped.length > 0) {
+          const paths = dropped.map((f) => cleanTerminalUnsafe(`.claude/skills/${e.name}/${f}`));
+          const { count, list, verb } = namedFiles(paths);
+          report.warnings.push(`skill ${e.name}: ${count} the Forge's git ignores ${verb} not imported: ${list}`);
+        }
+      }
       read(emitted.meta, emitted.files, emitted.scan, (ref) => addRef(refs.base, ref));
     }
+  }
+  // Once per import run, warn when any ignoredByRules call returned unchecked
+  if (anyIgnoreUnchecked) {
+    report.warnings.push("could not ask git which Forge files it ignores; every file is imported");
   }
 
   // Warn about flat skills (spec 44 §5): after skills are read, warn if any have layout: file
@@ -952,11 +998,48 @@ async function planImport(opts: ImportOptions, stage: ForgeStage): Promise<{ rep
 export class ForgeStage {
   private readonly files = new Map<string, string | Buffer>();
   private contain: Promise<ContainRoot> | null = null;
+  private ignorePromise: Promise<{ ignored: (rel: string) => boolean; active: boolean; unchecked: boolean; base: string; prefix: string }> | null = null;
   constructor(readonly root: string) {}
 
   /** `import` can target a Forge that does not exist yet, so the root is resolved on first use, by its nearest ancestor. */
   private forgeRoot(): Promise<ContainRoot> {
     return (this.contain ??= containRoot(this.root));
+  }
+
+  /** Lazily compute `forgeIgnore` once per stage. */
+  forgeIgnoreOnce(): Promise<{ ignored: (rel: string) => boolean; active: boolean; unchecked: boolean; base: string; prefix: string }> {
+    return (this.ignorePromise ??= forgeIgnore(this.root));
+  }
+
+  /**
+   * Ask the Forge's git ignore rules whether any of `paths` (Forge-relative POSIX) would be ignored,
+   * and which files git tracks under `folders` (Forge-relative POSIX paths to the skill folders).
+   * - When `forgeIgnoreOnce()` is not active: `ignored` and `tracked` are empty, and `unchecked` is what `forgeIgnoreOnce()` returned.
+   * - Otherwise: `ignored` comes from `ignoredPaths`. `tracked` is the set of paths git tracks under those folders (from `trackedPaths`).
+   *   `unchecked` is true when `ignoredPaths` says unchecked or the ls-files call throws; in that case `ignored` is empty.
+   */
+  async ignoredByRules(paths: string[], folders: string[]): Promise<{ ignored: Set<string>; tracked: Set<string>; unchecked: boolean }> {
+    if (paths.length === 0) return { ignored: new Set(), tracked: new Set(), unchecked: false };
+    const once = await this.forgeIgnoreOnce();
+    if (!once.active) return { ignored: new Set(), tracked: new Set(), unchecked: once.unchecked };
+    // When the Forge root does not exist, ask at base with prefix + path.
+    const { base, prefix } = once;
+    const queryPaths = prefix ? paths.map((p) => prefix + p) : paths;
+    const { ignored, unchecked: ignoredUnchecked } = await ignoredPaths(base, queryPaths, { knownRepo: true });
+    if (ignoredUnchecked) return { ignored: new Set(), tracked: new Set(), unchecked: true };
+    // Map answers back: strip prefix from each ignored path.
+    const ignoredSet = new Set(
+      ignored.map((x) => (prefix && x.path.startsWith(prefix) ? x.path.slice(prefix.length) : x.path)),
+    );
+    // Ask git which files it tracks under the candidate folders (at base with prefix).
+    const queryFolders = prefix ? folders.map((f) => prefix + f) : folders;
+    const { tracked: trackedRaw, unchecked: trackedUnchecked } = await trackedPaths(base, queryFolders);
+    if (trackedUnchecked) return { ignored: new Set(), tracked: new Set(), unchecked: true };
+    // Map answers back: strip prefix from each tracked path.
+    const tracked = new Set(
+      [...trackedRaw].map((p) => (prefix && p.startsWith(prefix) ? p.slice(prefix.length) : p)),
+    );
+    return { ignored: ignoredSet, tracked, unchecked: false };
   }
 
   write(abs: string, content: string | Buffer): void {
@@ -1019,7 +1102,12 @@ export class ForgeStage {
       list: async (dir) => {
         const prefix = dir + path.sep;
         const staged = [...this.files.keys()].filter((k) => k.startsWith(prefix)).map((k) => path.relative(dir, k).split(path.sep).join("/"));
-        return [...new Set([...staged, ...((await exists(dir)) ? await listFiles(dir) : [])])].sort();
+        // Staged files are never filtered; disk files are filtered by leftOutOfIngredient.
+        const { ignored } = await this.forgeIgnoreOnce();
+        const dirRel = path.relative(this.root, dir).split(path.sep).join("/");
+        const diskFiles = (await exists(dir)) ? await listFiles(dir) : [];
+        const filtered = diskFiles.filter((f) => !leftOutOfIngredient(`${dirRel}/${f}`, ignored));
+        return [...new Set([...staged, ...filtered])].sort();
       },
     };
   }

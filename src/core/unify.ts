@@ -2,10 +2,10 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { forgeReader, readForgeFile, readForgeText } from "./contain.js";
+import { readForgeFile, readForgeText } from "./contain.js";
 import YAML from "yaml";
 import { fingerprintDir } from "./fingerprint.js";
-import { copyForProof, exists, listFiles, loadForge, proofPathsBack, readIngredientText, removeProofCopy, scratchWriteRefusal, type Forge, type LoadedIngredient } from "./forge.js";
+import { copyForProof, exists, ingredientFiles, ingredientReader, listFiles, loadForge, proofPathsBack, readIngredientText, removeProofCopy, scratchWriteRefusal, type Forge, type LoadedIngredient } from "./forge.js";
 import { writeForgeFile } from "./forge-write.js";
 import { splitLines, type Hunk } from "./diff.js";
 import { detectEol, isUtf8, withEol, type Eol } from "./text.js";
@@ -36,10 +36,10 @@ export function hunkAt(h: Hunk): string {
   return h.a.lines.length ? `lines ${h.a.start}–${h.a.start + h.a.lines.length - 1}` : `after line ${h.a.start - 1}`;
 }
 
-/** Every file of an ingredient but `ingredient.yaml`, as the raw bytes on disk. */
+/** Every file of an ingredient but `ingredient.yaml`, as the raw bytes on disk, with git-ignored files filtered out for skills. */
 async function rawFilesOf(ing: LoadedIngredient): Promise<Map<string, Buffer>> {
   const out = new Map<string, Buffer>();
-  for (const rel of await listFiles(ing.dir)) {
+  for (const rel of await ingredientFiles(ing)) {
     if (rel === "ingredient.yaml") continue;
     out.set(rel, await readForgeFile(ing.forgeRoot, path.join(ing.dir, rel)));
   }
@@ -85,7 +85,7 @@ export async function planFrom(
 
   // Build `declared`: every section name the ingredient already declares, in any body file (spec 12 §4.2, 0.8.2).
   const declared = new Set<string>();
-  const baseFiles = await listFiles(base.dir);
+  const baseFiles = await ingredientFiles(base);
   const label = (rel: string) => ["ingredients", path.basename(path.dirname(base.dir)), path.basename(base.dir), rel].join("/");
   for (const rel of baseFiles) {
     if (rel === "ingredient.yaml") continue;
@@ -145,8 +145,8 @@ export async function planFrom(
     base: base.ref,
     profile,
     variant: variant.ref,
-    baseFingerprint: await fingerprintDir(base.dir, forgeReader(base.forgeRoot)),
-    variantFingerprint: await fingerprintDir(variant.dir, forgeReader(variant.forgeRoot)),
+    baseFingerprint: await fingerprintDir(base.dir, ingredientReader(base)),
+    variantFingerprint: await fingerprintDir(variant.dir, ingredientReader(variant)),
     files,
   };
 }
@@ -435,7 +435,7 @@ export async function applyPlan(
   // (not only the files with runs) is checked for markers.
   const planHasSectionHunk = plan.files.some((pf) => pf.hunks?.some((h) => h.take === "section"));
   if (planHasSectionHunk) {
-    const variantFiles = await listFiles(variant.dir);
+    const variantFiles = await ingredientFiles(variant);
     for (const rel of variantFiles) {
       if (rel === "ingredient.yaml") continue;
       if (!bodyFile(variant.meta, rel, variant.dir, forgeSchema)) continue;
@@ -451,7 +451,7 @@ export async function applyPlan(
 
   // Build declaredElsewhere: section names declared in the base's OTHER body files.
   // This is needed for S6 (new section name already declared).
-  const baseFiles = await listFiles(base.dir);
+  const baseFiles = await ingredientFiles(base);
   const label = (rel: string) => ["ingredients", path.basename(path.dirname(base.dir)), path.basename(base.dir), rel].join("/");
 
   for (const pf of plan.files) {

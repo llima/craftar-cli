@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { IngredientSchema, ProfileWrittenSchema, WorkspaceConfigSchema, type ForgeManifest, type Ingredient, type IngredientRef } from "../schema/index.js";
 import { readsRecipeSections } from "./recipe-sections.js";
 import { placeholders, bodyFile, type Extraction } from "./extract.js";
-import { exists, listFiles, readIngredientText, FORGE_MANIFEST, type Forge, type LoadedIngredient } from "./forge.js";
+import { exists, ingredientFiles, readIngredientText, FORGE_MANIFEST, type Forge, type LoadedIngredient } from "./forge.js";
 import { writeForgeFile } from "./forge-write.js";
 import { manifestWithSections } from "./manifest-edit.js";
 import { registrationCitations, rendersServers, serverCitations } from "./mcp-server.js";
@@ -83,7 +83,7 @@ export function resolvedBy(forge: Forge, profile: string): Set<string> {
  * counts — ungated, since registration needs no Forge schema (spec 43 §7.2 row 8).
  */
 async function cites(ing: LoadedIngredient, key: string, schema: ForgeManifest["schema"]): Promise<boolean> {
-  for (const rel of await listFiles(ing.dir)) {
+  for (const rel of await ingredientFiles(ing)) {
     if (rel === "ingredient.yaml" || !bodyFile(ing.meta, rel, ing.dir, schema)) continue;
     const text = await readIngredientText(ing, rel);
     if (placeholders(text).includes(key)) return true;

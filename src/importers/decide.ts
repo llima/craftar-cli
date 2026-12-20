@@ -4,7 +4,7 @@ import { metadataCitations, rendersMetadata } from "../core/metadata-params.js";
 import { placeholders, reservedKey, bodyFile } from "../core/extract.js";
 import { parseWorkspaceYaml } from "../core/workspace-yaml.js";
 import { fingerprintOf } from "../core/fingerprint.js";
-import { exists, listFiles, loadForge, readIngredientText, type Forge } from "../core/forge.js";
+import { exists, ingredientFiles, listFiles, loadForge, readIngredientText, type Forge, type LoadedIngredient } from "../core/forge.js";
 import { hashNormalized, stripBom, toLf } from "../core/text.js";
 import { deepMerge } from "../core/merge.js";
 import { asImportTargets, citedKeys, comparedMeta, expandedTexts, infer, readBase, renderMap, renderedFingerprint, sectionNames, type ImportBase } from "../core/template-import.js";
@@ -439,8 +439,8 @@ function inferSectionValues(
   return { kind: "reuse", sectioned: assigned, sectionDelta };
 }
 
-async function listAdmitted(ing: { dir: string; meta: Ingredient }, schema: number): Promise<string[]> {
-  return (await listFiles(ing.dir)).filter((rel) => rel !== "ingredient.yaml" && bodyFile(ing.meta, rel, ing.dir, schema));
+async function listAdmitted(ing: LoadedIngredient, schema: number): Promise<string[]> {
+  return (await ingredientFiles(ing)).filter((rel) => rel !== "ingredient.yaml" && bodyFile(ing.meta, rel, ing.dir, schema));
 }
 
 /** `W`: overrides.params of craftar.yaml and craftar.local.yaml, merged as loadWorkspace merges them (I6). */

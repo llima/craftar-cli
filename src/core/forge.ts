@@ -19,7 +19,8 @@ import { findSecrets } from "./secrets.js";
 import { climbsOut } from "./text.js";
 import { tempTarget } from "./forge-write.js";
 import { CannotResolveError, shownByRealPath } from "./cache-label.js";
-import { containRoot, containSubRoot, readForgeText, type ContainRoot } from "./contain.js";
+import { containRoot, containSubRoot, readForgeFile, readForgeText, type ContainRoot } from "./contain.js";
+import type { DirReader } from "./fingerprint.js";
 import { listDeclarationNearMiss, rendersListParams } from "./list-params.js";
 import { readsSectionFiles, resolveSectionFiles, unnamedSectionFiles, type SectionFileMap } from "./section-files.js";
 import { checkLocals, ProfileLocalLoadError, readsLocalOverride, readsProfileLocal, type IgnoredLocals, type LocalLayer, type LocalRecipe } from "./profile-local.js";
@@ -27,12 +28,40 @@ import { readsRecipeSections, recipeSectionsNearMiss } from "./recipe-sections.j
 import { checkFamilies, familyOf, profileExtendsNearMiss, readsProfileExtends } from "./profile-extends.js";
 import { allowsTarget, nativeTargetNearMiss } from "./native-targets.js";
 
+/** Whether the platform folds case for file paths (win32, darwin). */
+const CASE_FOLD = process.platform === "win32" || process.platform === "darwin";
+
+/** The regex flags for case-insensitive matching on CASE_FOLD platforms. */
+const RE_FLAGS = CASE_FOLD ? "i" : "";
+
+/** The pattern for a file inside a skill folder: `(profiles/<p>/)?ingredients/skills/<name>/<file>`. With `i` flag on CASE_FOLD platforms. */
+const SKILL_FILE_PATTERN = new RegExp("^(profiles/[^/]+/)?ingredients/skills/[^/]+/(.+)$", RE_FLAGS);
+
+/** Pattern to check if an entry is under a skills folder (or is a parent directory that could contain skills). */
+const SKILL_FOLDER_PATTERN = new RegExp("^(profiles/[^/]+/)?ingredients/skills(/|$)", RE_FLAGS);
+
+/** Pattern for profile-scoped parents of skills folders: `profiles/<p>/`, `profiles/<p>/ingredients/`, `profiles/<p>/ingredients/skills/`. */
+const PROFILE_SKILLS_PARENT_PATTERN = new RegExp("^profiles/[^/]+/(ingredients/(skills/)?)?$", RE_FLAGS);
+
+/** Pattern for the top-level roots: `ingredients/` or `profiles/`. */
+const TOP_ROOTS_PATTERN = new RegExp("^(ingredients|profiles)/$", RE_FLAGS);
+
+/** Whether `entry` (Forge-relative POSIX, possibly with trailing `/` for directories) lies under or is a parent of a skills folder. */
+function isSkillRelated(entry: string): boolean {
+  if (SKILL_FOLDER_PATTERN.test(entry)) return true;
+  if (TOP_ROOTS_PATTERN.test(entry)) return true;
+  if (PROFILE_SKILLS_PARENT_PATTERN.test(entry)) return true;
+  return false;
+}
+
 export interface LoadedIngredient {
   ref: IngredientRef;
   dir: string;
   meta: Ingredient;
   /** The Forge it was loaded from: every read of its files is measured against this root (spec 48). */
   forgeRoot: ContainRoot;
+  /** Ingredient-relative POSIX paths (sorted) of files inside the ingredient folder that git ignores; only when non-empty. */
+  leftOut?: readonly string[];
 }
 
 export interface Forge {
@@ -66,6 +95,8 @@ export interface Forge {
   writtenKeys?: Map<string, ReadonlySet<string>>;
   /** Each root recipe's file, Forge-relative and POSIX, by recipe name (a local recipe carries its own `file`). Optional so a Forge built by hand in a test needs none. */
   recipeFiles?: Map<string, string>;
+  /** True when `forgeIgnore` could not ask git which files are ignored; every file was read. */
+  ignoreUnchecked?: boolean;
 }
 
 export const FORGE_MANIFEST = "craftar.forge.yaml";
@@ -127,8 +158,21 @@ export async function loadForge(root: string, opts: { home?: string } = {}): Pro
   if (!(await exists(manifestPath))) throw new Error(`not a Forge: ${opts.home === undefined ? manifestPath : await shownByRealPath(manifestPath, opts.home)} not found`);
   const contain = await containRoot(root);
   const manifest = await readYaml(contain, manifestPath, ForgeManifestSchema);
+  const ignore = await forgeIgnore(root);
 
   const posixRel = (abs: string) => path.relative(root, abs).split(path.sep).join("/");
+
+  /** Returns sorted ingredient-relative paths git ignores in `dir`, or undefined when none or when forgeIgnore found nothing. */
+  const leftOutOf = async (dir: string): Promise<readonly string[] | undefined> => {
+    if (!ignore.any) return undefined;
+    const files = await listFiles(dir);
+    const out: string[] = [];
+    for (const f of files) {
+      if (leftOutOfIngredient(`${posixRel(dir)}/${f}`, ignore.ignored)) out.push(f);
+    }
+    if (!out.length) return undefined;
+    return out.sort();
+  };
 
   const skippedLinks: string[] = [];
   const skip = (abs: string) => skippedLinks.push(posixRel(abs));
@@ -151,7 +195,8 @@ export async function loadForge(root: string, opts: { home?: string } = {}): Pro
     listNearMiss(`${posixRel(dir)}/ingredient.yaml`, meta.params);
     checkTargets(`${posixRel(dir)}/ingredient.yaml`, meta.targets);
     if (ingredients.has(ref)) throw new Error(`duplicate ingredient ${ref} (${dir})`);
-    ingredients.set(ref, { ref, dir, meta, forgeRoot: contain });
+    const leftOut = meta.type === "skill" ? await leftOutOf(dir) : undefined;
+    ingredients.set(ref, { ref, dir, meta, forgeRoot: contain, ...(leftOut ? { leftOut } : {}) });
     ingredientPaths.set(ref, posixRel(dir));
   }
 
@@ -275,7 +320,8 @@ export async function loadForge(root: string, opts: { home?: string } = {}): Pro
           continue;
         }
         seenRefs.set(ref.toLowerCase(), at);
-        layer.ingredients.set(ref, { ref, dir, meta, forgeRoot: sub });
+        const leftOut = meta.type === "skill" ? await leftOutOf(dir) : undefined;
+        layer.ingredients.set(ref, { ref, dir, meta, forgeRoot: sub, ...(leftOut ? { leftOut } : {}) });
         pathsHere.set(ref, at);
       }
       const localRecRoot = path.join(folder, "recipes");
@@ -319,7 +365,8 @@ export async function loadForge(root: string, opts: { home?: string } = {}): Pro
     const target = await fs.stat(path.join(root, rel)).catch(() => null);
     if (target === null || target.isDirectory()) folders.push(rel);
   }
-  return { root, manifest, ingredients, recipes, profiles, commit: await gitHead(root), locals, ignoredLocals, skippedLinks: folders.sort(), sectionFiles, unnamedSectionFiles: unnamed, profileFiles, writtenKeys, recipeFiles };
+
+  return { root, manifest, ingredients, recipes, profiles, commit: await gitHead(root), locals, ignoredLocals, skippedLinks: folders.sort(), sectionFiles, unnamedSectionFiles: unnamed, profileFiles, writtenKeys, recipeFiles, ...(ignore.unchecked ? { ignoreUnchecked: true } : {}) };
 }
 
 const isLink = (p: string) => fs.lstat(p).then((st) => st.isSymbolicLink(), () => false);
@@ -384,6 +431,140 @@ export async function gitHasCommit(dir: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/**
+ * Ask git once per Forge which files it ignores; `ignored(rel)` is true when `rel` (Forge-relative POSIX)
+ * equals an ignored entry or sits inside an ignored directory. Fails OPEN: when git cannot answer, nothing
+ * is left out and `unchecked` is true. `any` is true only when the `ls-files` listing returned at least one entry
+ * under a skills folder or a parent directory of one. `active` is true only when the Forge is a repository,
+ * its root is not ignored, and git answered (not `unchecked`).
+ *
+ * When `root` does not exist, the check runs at `base` (the nearest existing ancestor), and `prefix` holds the
+ * relative path from `base` to `root` with a trailing `/`. A caller that asks about a path `p` under `root`
+ * passes `prefix + p` to git and maps the answer back to `p`. When `root` exists, `base === root` and `prefix`
+ * is empty.
+ *
+ * The loader needs every ignored file under the skills at once; import asks per path through `ignoredPaths`
+ * because the file it decides about may not exist in the Forge.
+ */
+export async function forgeIgnore(root: string): Promise<{ ignored: (rel: string) => boolean; unchecked: boolean; any: boolean; active: boolean; base: string; prefix: string }> {
+  // When root does not exist, walk up to the nearest existing ancestor.
+  let base = root;
+  while (!(await exists(base))) {
+    const parent = path.dirname(base);
+    if (parent === base) {
+      // Reached filesystem root with nothing existing: nothing is ignored.
+      return { ignored: () => false, unchecked: false, any: false, active: false, base: root, prefix: "" };
+    }
+    base = parent;
+  }
+  const rel = base === root ? "" : path.relative(base, root).split(path.sep).join("/");
+  const prefix = rel ? rel + "/" : "";
+
+  // Not a repository: nothing is ignored.
+  if (!(await gitIsRepo(base))) return { ignored: () => false, unchecked: false, any: false, active: false, base, prefix };
+  // The Forge root itself is ignored by an enclosing repository: treat as not a repository for this purpose.
+  // When root does not exist, check whether it would be ignored at base.
+  const checkTarget = rel || ".";
+  try {
+    await execProgram("git", [...gitRead(base), "check-ignore", "-q", "--", checkTarget]);
+    // exit 0: the root is ignored; nothing is left out
+    return { ignored: () => false, unchecked: false, any: false, active: false, base, prefix };
+  } catch (e) {
+    const code = (e as { code?: number }).code;
+    // exit 1: the root is not ignored; go on
+    if (code !== 1) {
+      // any other error: fail open
+      return { ignored: () => false, unchecked: true, any: false, active: false, base, prefix };
+    }
+  }
+  // When root does not exist, there is no ls-files to run: nothing exists there yet.
+  // The rule asked at base for prefix + p is the same rule git applies once the folder exists,
+  // so one cached answer per ForgeStage is fine.
+  if (base !== root) {
+    return {
+      ignored: () => false,
+      unchecked: false,
+      any: false,
+      active: true,
+      base,
+      prefix,
+    };
+  }
+  // List ignored files and directories with ls-files, restricted to the trees that hold ingredients.
+  // A Forge read by URL is a fresh `git worktree add` checkout, so it holds no ignored file and `any` is false there.
+  let stdout: string;
+  try {
+    ({ stdout } = await execProgram("git", [...gitRead(root), "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--", "ingredients", "profiles"], { maxBuffer: 64 * 1024 * 1024 }));
+  } catch {
+    // git failure: fail open
+    return { ignored: () => false, unchecked: true, any: false, active: false, base, prefix };
+  }
+  // Parse NUL-separated output: entries ending in `/` are directories
+  const entries = stdout.split("\0").filter(Boolean);
+  const files = new Set<string>(CASE_FOLD ? entries.filter((e) => !e.endsWith("/")).map((e) => e.toLowerCase()) : entries.filter((e) => !e.endsWith("/")));
+  const dirs: string[] = CASE_FOLD ? entries.filter((e) => e.endsWith("/")).map((e) => e.toLowerCase()) : entries.filter((e) => e.endsWith("/"));
+  // `any` is true only when at least one entry lies under a skills folder or is a parent of one.
+  const hasSkillEntry = entries.some(isSkillRelated);
+  return {
+    ignored: (rel: string) => {
+      const q = CASE_FOLD ? rel.toLowerCase() : rel;
+      if (files.has(q)) return true;
+      for (const d of dirs) {
+        if (q.startsWith(d)) return true;
+      }
+      return false;
+    },
+    unchecked: false,
+    any: hasSkillEntry,
+    active: true,
+    base,
+    prefix,
+  };
+}
+
+/** Pattern for the two files never left out of a skill: ingredient.yaml and SKILL.md. */
+const DECLARED_NAMES_PATTERN = new RegExp("^(ingredient\\.yaml|SKILL\\.md)$", RE_FLAGS);
+
+/**
+ * Whether `rel` (Forge-relative POSIX) lies inside a skill folder and git ignores it, while the skill's
+ * `ingredient.yaml` is not ignored (a whole ignored skill folder is out of scope). Only skills have files
+ * left out; other ingredient types read their named files by name, so nothing is left out. Used by the loader
+ * and by `copyForgeForProof` so they agree on which files to leave out.
+ */
+export function leftOutOfIngredient(rel: string, ignored: (rel: string) => boolean): boolean {
+  const m = SKILL_FILE_PATTERN.exec(rel);
+  if (!m) return false;
+  const file = m[2];
+  // ingredient.yaml and SKILL.md are never left out
+  if (DECLARED_NAMES_PATTERN.test(file)) return false;
+  // If the file is not ignored, it is not left out
+  if (!ignored(rel)) return false;
+  // If the whole skill folder (its ingredient.yaml) is ignored, we do not leave files out
+  const prefix = rel.slice(0, rel.length - file.length); // includes trailing /
+  const yamlRel = prefix + "ingredient.yaml";
+  if (ignored(yamlRel)) return false;
+  return true;
+}
+
+/**
+ * The files of a `LoadedIngredient`, minus its `leftOut`: the files `ingredientFiles` returns.
+ */
+export async function ingredientFiles(ing: LoadedIngredient): Promise<string[]> {
+  const all = await listFiles(ing.dir);
+  if (!ing.leftOut?.length) return all;
+  const leftOut = new Set(ing.leftOut);
+  return all.filter((f) => !leftOut.has(f));
+}
+
+/** A `DirReader` bound to a loaded ingredient: reads through containment, lists with `ingredientFiles` for the ingredient's own directory. */
+export function ingredientReader(ing: LoadedIngredient): DirReader {
+  return {
+    readText: (abs) => readForgeText(ing.forgeRoot, abs),
+    readBytes: (abs) => readForgeFile(ing.forgeRoot, abs),
+    list: (dir) => dir === ing.dir ? ingredientFiles(ing) : listFiles(dir),
+  };
 }
 
 /**
@@ -491,9 +672,26 @@ export async function gitDirty(dir: string): Promise<boolean> {
 export const TERMINAL_UNSAFE = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/;
 const TERMINAL_UNSAFE_ALL = new RegExp(TERMINAL_UNSAFE.source, "g");
 
+/** Strip TERMINAL_UNSAFE characters from a string, for display. */
+export function cleanTerminalUnsafe(text: string): string {
+  return text.replace(TERMINAL_UNSAFE_ALL, "");
+}
+
+/**
+ * Format a list of file paths for display: "N file(s), first three, and K more" wording.
+ * Returns `count` as "N file" or "N files" and `list` as the first three paths joined with ", "
+ * plus ", and K more" if there are more than three.
+ */
+export function namedFiles(paths: string[]): { count: string; list: string; verb: "is" | "are" } {
+  const word = paths.length === 1 ? "file" : "files";
+  const verb: "is" | "are" = paths.length === 1 ? "is" : "are";
+  const shown = paths.slice(0, 3);
+  const more = paths.length > 3 ? `, and ${paths.length - 3} more` : "";
+  return { count: `${paths.length} ${word}`, list: `${shown.join(", ")}${more}`, verb };
+}
+
 /** How one ignore rule is named in a message (spec 49 §4.2, Ruling 3): no path outside the tree, no control character. */
 export function shownRule(source: string, line: string, pattern: string, commonDir: string | null): string {
-  const clean = (t: string) => t.replace(TERMINAL_UNSAFE_ALL, "");
   const slashed = (t: string) => {
     const p = t.replace(/\\/g, "/");
     return process.platform === "win32" ? p.toLowerCase() : p;
@@ -502,9 +700,9 @@ export function shownRule(source: string, line: string, pattern: string, commonD
   let where: string;
   if (absolute) where = commonDir !== null && slashed(source) === `${slashed(commonDir)}/info/exclude` ? ".git/info/exclude" : "core.excludesFile";
   // In the tree a source is a .gitignore or the exclude file, reported from the top; a core.excludesFile can be spelled relative.
-  else where = !climbsOut(source) && (source === ".git/info/exclude" || path.posix.basename(source) === ".gitignore") ? clean(source) : "core.excludesFile";
+  else where = !climbsOut(source) && (source === ".git/info/exclude" || path.posix.basename(source) === ".gitignore") ? cleanTerminalUnsafe(source) : "core.excludesFile";
   const at = `${where}:${/^\d+$/.test(line) ? line : "?"}`;
-  const shown = clean(pattern);
+  const shown = cleanTerminalUnsafe(pattern);
   return findSecrets(shown).length > 0 ? at : `${at} ${shown}`;
 }
 
@@ -560,6 +758,21 @@ export async function ignoredPaths(root: string, paths: string[], opts: { knownR
     for (const p of spelled.get(r.query) ?? []) ignored.push({ path: p, rule: shownRule(r.source, r.line, r.pattern, commonDir) });
   }
   return { ignored, unchecked: run.code !== 0 && run.code !== 1 };
+}
+
+/**
+ * Every file git tracks under `folders` (root-relative POSIX paths), as root-relative POSIX paths.
+ * Fails open, unlike `gitTracked`, which answers for one path and fails closed.
+ */
+export async function trackedPaths(root: string, folders: string[]): Promise<{ tracked: Set<string>; unchecked: boolean }> {
+  if (folders.length === 0) return { tracked: new Set(), unchecked: false };
+  try {
+    const { stdout } = await execProgram("git", [...gitRead(root), "--literal-pathspecs", "ls-files", "-z", "--", ...folders], { maxBuffer: 64 * 1024 * 1024 });
+    const paths = stdout.split("\0").filter(Boolean);
+    return { tracked: new Set(paths), unchecked: false };
+  } catch {
+    return { tracked: new Set(), unchecked: true };
+  }
 }
 
 export interface UnheldPath {
@@ -664,12 +877,13 @@ const ROOT_DIRS = new Set(["ingredients", "recipes", "profiles"]);
  * A root name as loadForge's `path.join(root, "recipes")` finds it: without case where the disk folds case by default
  * (Windows, macOS), as written elsewhere — so a `Recipes` on Linux, which loadForge never opens, is neither copied nor refused.
  */
-const rootName = (name: string): string => (process.platform === "win32" || process.platform === "darwin" ? name.toLowerCase() : name);
+const rootName = (name: string): string => (CASE_FOLD ? name.toLowerCase() : name);
 
 /**
  * Copy what `loadForge` reads to a scratch directory, for the proof: `craftar.forge.yaml` and the `ingredients`,
  * `recipes` and `profiles` trees — nothing else at the root (`.git`, `node_modules`, loose files), since nothing the
- * proof plans reads it. A file git ignores inside those trees is copied: the real Forge's load reads it too.
+ * proof plans reads it. A file the load leaves out (`leftOutOfIngredient`) is left out of the copy too, so the scratch
+ * (which has no `.git`) loads the same files.
  * - A regular file: copied (its mode with it).
  * - A directory: recursed, then given the source directory's mode (off win32), so a write the real Forge would refuse
  *   for a directory's permissions is refused on the copy first; `removeProofCopy` gives the write permission back.
@@ -682,6 +896,8 @@ const rootName = (name: string): string => (process.platform === "win32" || proc
  */
 export async function copyForgeForProof(forgeDir: string, scratchDir: string, command = "promote"): Promise<void> {
   const forgeReal = await fs.realpath(forgeDir);
+  // Ask git which files are ignored, so we can leave them out of the copy
+  const { ignored } = await forgeIgnore(forgeDir);
 
   async function walk(rel: string): Promise<void> {
     const src = path.join(forgeDir, rel);
@@ -735,6 +951,9 @@ export async function copyForgeForProof(forgeDir: string, scratchDir: string, co
           continue;
         }
 
+        // Skip files the load leaves out (leftOutOfIngredient)
+        if (leftOutOfIngredient(entRel, ignored)) continue;
+
         // File link to inside the Forge — copy the target's bytes as a regular file (dereferenced)
         await fs.copyFile(targetReal, entDest);
       } else if (ent.isDirectory()) {
@@ -743,6 +962,8 @@ export async function copyForgeForProof(forgeDir: string, scratchDir: string, co
         // After the children, so the copy itself is not refused by a directory the Forge cannot write.
         if (process.platform !== "win32") await fs.chmod(entDest, (await fs.stat(entSrc)).mode & 0o7777);
       } else if (ent.isFile()) {
+        // Skip files the load leaves out (leftOutOfIngredient)
+        if (leftOutOfIngredient(entRel, ignored)) continue;
         // Regular file
         await fs.copyFile(entSrc, entDest);
       } else {

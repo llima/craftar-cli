@@ -1,7 +1,7 @@
 import { posix } from "node:path";
 import { climbsOut } from "../core/text.js";
 import { serializeFrontmatter } from "../core/frontmatter.js";
-import { listFiles } from "../core/forge.js";
+import { ingredientFiles } from "../core/forge.js";
 import { decodeForScan } from "../core/secrets.js";
 import {
   appliesTo,
@@ -194,7 +194,7 @@ export const kiro: Emitter<"kiro"> = {
             checkReworded(path, [rawText], ing.ref);
             out.push(await textFile(ctx, path, text, t, ing.ref, { keepBom: false }));
           } else {
-            for (const f of await listFiles(ing.dir)) {
+            for (const f of await ingredientFiles(ing)) {
               if (f === "ingredient.yaml") continue;
               const path = `.kiro/skills/${outName(m)}/${f}`;
               if (KIRO_TEXT_EXT.test(f)) {

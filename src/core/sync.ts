@@ -4,7 +4,7 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { containRoot, escapeFileLine, escapeOf, escapeRefusal, escapingRows, readForgeFile, readForgeText, type Escape } from "./contain.js";
 import YAML from "yaml";
-import { loadForge, exists, listFiles, FORGE_MANIFEST, type Forge } from "./forge.js";
+import { loadForge, exists, listFiles, ingredientFiles, cleanTerminalUnsafe, namedFiles, FORGE_MANIFEST, type Forge } from "./forge.js";
 import { lockSchemaFor } from "./native-targets.js";
 import { resolve, substitute, type ParamLayer, type Resolution, type ResolvedIngredient, paramLayer, paramsFor, sectionKey, sectionsFor, listsOf } from "./resolve.js";
 import { climbsOut, hashNormalized, isUtf8, legacyHash, stripBom, toLf } from "./text.js";
@@ -601,7 +601,7 @@ async function sectionPass(forge: Forge, resolution: Resolution, warnings: strin
     // Spec 50 §15 item 11: at the metadata gate a file may not be spelled as forge diff names a metadata field — for
     // every type, as forge diff checks.
     if (ing.meta.type === "mcp" && !resolution.metadataParams) continue; // no file, so no marker: a value keyed mcp/<name> is warned below
-    const rels = await listFiles(ing.dir);
+    const rels = await ingredientFiles(ing);
     const clash = resolution.metadataParams ? metadataFileClash(ing.ref, rels) : null;
     if (clash) throw new Error(clash);
     if (ing.meta.type === "mcp") continue;
@@ -764,6 +764,11 @@ export async function plan(ws: Workspace): Promise<Plan> {
     for (const u of undeclaredLists(resolution.listKeys, layers)) warnings.push(undeclaredListWarning(u.key, u.layer));
   }
   const sections = await sectionPass(ws.forge, resolution, warnings);
+
+  if (ws.forge.ignoreUnchecked) {
+    warnings.push("could not ask git which Forge files it ignores; every file is read");
+  }
+
   /** Unresolved placeholder → refs of the ingredients citing it. */
   const missingParams = new Map<string, Set<string>>();
   /** Ingredient ref → the placeholders the files rendered for it cite, after section expansion. */
@@ -893,6 +898,20 @@ export async function plan(ws: Workspace): Promise<Plan> {
   // guard all cover the service files.
   files.push(...(await planServices(ctx)));
   assertInsideWorkspace(files);
+
+  // Warn about files git ignores in the Forge (once per dir skill with leftOut that the plan writes).
+  // The warning names the ref in its own words, only when a file would have been written for that skill.
+  const plannedRefs = new Set(files.map((f) => f.ingredient));
+  for (const ing of resolution.ingredients) {
+    if (!ing.leftOut?.length) continue;
+    if (ing.meta.type !== "skill" || ing.meta.layout !== "dir") continue;
+    if (!plannedRefs.has(ing.ref)) continue;
+    const forgeRelDir = path.relative(ws.forge.root, ing.dir).split(path.sep).join("/");
+    const paths = ing.leftOut.map((f) => cleanTerminalUnsafe(`${forgeRelDir}/${f}`));
+    const { count, list, verb } = namedFiles(paths);
+    warnings.push(`${ing.ref}: ${count} git ignores in the Forge ${verb} not read: ${list}`);
+  }
+
   const missing: Plan["missingParams"] = [];
   const declared = declaredWithoutValue({ resolution });
   // Keys declared by ANY resolved ingredient (with or without default) — for the warning condition
