@@ -9,7 +9,7 @@ import { readWorkspaceConfig } from "../core/sync.js";
 import { containRoot, escapeDestinationLine, escapeFileLine, escapeOf, escapeSourceLine, escapingPaths, readForgeFile, readForgeText, type ContainRoot, type Escape, type EscapingPath } from "../core/contain.js";
 import YAML from "yaml";
 import { parseFrontmatter } from "../core/frontmatter.js";
-import { copyForgeForProof, removeProofCopy, scratchWriteRefusal, exists, gitUnheld, listFiles, loadForge, parseYaml, typeFolder, unheldMessage, FORGE_MANIFEST, readIngredientText, forgeIgnore, leftOutOfIngredient, type Forge } from "../core/forge.js";
+import { copyForgeForProof, removeProofCopy, scratchWriteRefusal, exists, gitUnheld, listFiles, loadForge, parseYaml, typeFolder, unheldMessage, FORGE_MANIFEST, readIngredientText, forgeIgnore, leftOutOfIngredient, cleanTerminalUnsafe, type Forge } from "../core/forge.js";
 import { writeForgeFile } from "../core/forge-write.js";
 import { manifestWithSections } from "../core/manifest-edit.js";
 import { decodeForScan, findSecrets, isUtf16Text } from "../core/secrets.js";
@@ -420,6 +420,32 @@ async function planImport(opts: ImportOptions, stage: ForgeStage): Promise<{ rep
       if (!emitted) {
         if (e.isDirectory()) report.warnings.push(`skill dir ${e.name} has no SKILL.md; skipped`);
         continue;
+      }
+      // For dir layout skills, filter out files the Forge's git ignores (spec 1.11.0 upgrade path).
+      if (emitted.meta.type === "skill" && emitted.meta.layout === "dir") {
+        const { ignored } = await stage.forgeIgnoreOnce();
+        const dropped: string[] = [];
+        for (const f of Object.keys(emitted.files)) {
+          // leftOutOfIngredient already refuses SKILL.md, so no need to check it here.
+          // Check the three possible Forge-relative candidates.
+          const candidates = [
+            `ingredients/skills/${e.name}/${f}`,
+            `ingredients/skills/${e.name}--${opts.profileName}/${f}`,
+            `profiles/${opts.profileName}/ingredients/skills/${e.name}/${f}`,
+          ];
+          if (candidates.some((c) => leftOutOfIngredient(c, ignored))) {
+            dropped.push(f);
+            delete emitted.files[f];
+            if (emitted.scan[f] !== undefined) delete emitted.scan[f];
+          }
+        }
+        if (dropped.length > 0) {
+          const paths = dropped.map((f) => cleanTerminalUnsafe(`.claude/skills/${e.name}/${f}`));
+          const shown = paths.slice(0, 3);
+          const more = paths.length > 3 ? `, and ${paths.length - 3} more` : "";
+          const word = paths.length === 1 ? "file" : "files";
+          report.warnings.push(`skill ${e.name}: ${paths.length} ${word} the Forge's git ignores is not imported: ${shown.join(", ")}${more}`);
+        }
       }
       read(emitted.meta, emitted.files, emitted.scan, (ref) => addRef(refs.base, ref));
     }
@@ -961,7 +987,7 @@ export class ForgeStage {
   }
 
   /** Lazily compute `forgeIgnore` once per stage. */
-  private forgeIgnoreOnce(): Promise<{ ignored: (rel: string) => boolean }> {
+  forgeIgnoreOnce(): Promise<{ ignored: (rel: string) => boolean }> {
     return (this.ignorePromise ??= forgeIgnore(this.root));
   }
 
