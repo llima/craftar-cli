@@ -19,7 +19,8 @@ import { findSecrets } from "./secrets.js";
 import { climbsOut } from "./text.js";
 import { tempTarget } from "./forge-write.js";
 import { CannotResolveError, shownByRealPath } from "./cache-label.js";
-import { containRoot, containSubRoot, readForgeText, type ContainRoot } from "./contain.js";
+import { containRoot, containSubRoot, readForgeFile, readForgeText, type ContainRoot } from "./contain.js";
+import type { DirReader } from "./fingerprint.js";
 import { listDeclarationNearMiss, rendersListParams } from "./list-params.js";
 import { readsSectionFiles, resolveSectionFiles, unnamedSectionFiles, type SectionFileMap } from "./section-files.js";
 import { checkLocals, ProfileLocalLoadError, readsLocalOverride, readsProfileLocal, type IgnoredLocals, type LocalLayer, type LocalRecipe } from "./profile-local.js";
@@ -409,7 +410,8 @@ export async function gitHasCommit(dir: string): Promise<boolean> {
 /**
  * Ask git once per Forge which files it ignores; `ignored(rel)` is true when `rel` (Forge-relative POSIX)
  * equals an ignored entry or sits inside an ignored directory. Fails OPEN: when git cannot answer, nothing
- * is left out and `unchecked` is true. `any` is true only when the `ls-files` listing returned at least one entry.
+ * is left out and `unchecked` is true. `any` is true only when the `ls-files` listing returned at least one entry
+ * under the trees that hold ingredients.
  */
 export async function forgeIgnore(root: string): Promise<{ ignored: (rel: string) => boolean; unchecked: boolean; any: boolean }> {
   // Not a repository: nothing is ignored.
@@ -427,27 +429,27 @@ export async function forgeIgnore(root: string): Promise<{ ignored: (rel: string
       return { ignored: () => false, unchecked: true, any: false };
     }
   }
-  // List ignored files and directories with ls-files
+  // List ignored files and directories with ls-files, restricted to the trees that hold ingredients.
+  // A Forge read by URL is a fresh `git worktree add` checkout, so it holds no ignored file and `any` is false there.
   let stdout: string;
   try {
-    ({ stdout } = await execProgram("git", [...gitRead(root), "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--", "."], { maxBuffer: 64 * 1024 * 1024 }));
+    ({ stdout } = await execProgram("git", [...gitRead(root), "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--", "ingredients", "profiles"], { maxBuffer: 64 * 1024 * 1024 }));
   } catch {
     // git failure: fail open
     return { ignored: () => false, unchecked: true, any: false };
   }
   // Parse NUL-separated output: entries ending in `/` are directories
   const entries = stdout.split("\0").filter(Boolean);
-  const files = new Set<string>();
-  const dirs: string[] = [];
-  for (const e of entries) {
-    if (e.endsWith("/")) dirs.push(e);
-    else files.add(e);
-  }
+  // On win32 and darwin, compare lowercased: the loader spells `ingredients` as code does, git prints the disk spelling.
+  const caseFold = process.platform === "win32" || process.platform === "darwin";
+  const files = new Set<string>(caseFold ? entries.filter((e) => !e.endsWith("/")).map((e) => e.toLowerCase()) : entries.filter((e) => !e.endsWith("/")));
+  const dirs: string[] = caseFold ? entries.filter((e) => e.endsWith("/")).map((e) => e.toLowerCase()) : entries.filter((e) => e.endsWith("/"));
   return {
     ignored: (rel: string) => {
-      if (files.has(rel)) return true;
+      const q = caseFold ? rel.toLowerCase() : rel;
+      if (files.has(q)) return true;
       for (const d of dirs) {
-        if (rel.startsWith(d)) return true;
+        if (q.startsWith(d)) return true;
       }
       return false;
     },
@@ -456,23 +458,28 @@ export async function forgeIgnore(root: string): Promise<{ ignored: (rel: string
   };
 }
 
-/** The pattern for a file inside an ingredient folder the loader reads: `(profiles/<p>/)?ingredients/<type>/<name>/<file>`. */
-const INGREDIENT_FILE_PATTERN = /^(profiles\/[^/]+\/)?ingredients\/[^/]+\/[^/]+\/(.+)$/;
+/** The pattern for a file inside a skill folder: `(profiles/<p>/)?ingredients/skills/<name>/<file>`. */
+const SKILL_FILE_PATTERN = /^(profiles\/[^/]+\/)?ingredients\/skills\/[^/]+\/(.+)$/i;
 
 /**
- * Whether `rel` (Forge-relative POSIX) lies inside an ingredient folder and git ignores it, while the ingredient's
- * `ingredient.yaml` is not ignored (a whole ignored ingredient folder is out of scope). Used by the loader and by
- * `copyForgeForProof` so they agree on which files to leave out.
+ * Whether `rel` (Forge-relative POSIX) lies inside a skill folder and git ignores it, while the skill's
+ * `ingredient.yaml` is not ignored (a whole ignored skill folder is out of scope). Only skills have files
+ * left out; other ingredient types read their named files by name, so nothing is left out. Used by the loader
+ * and by `copyForgeForProof` so they agree on which files to leave out.
  */
 export function leftOutOfIngredient(rel: string, ignored: (rel: string) => boolean): boolean {
-  const m = INGREDIENT_FILE_PATTERN.exec(rel);
+  // On win32 and darwin, compare without case: the loader spells `ingredients/skills` as code does.
+  const caseFold = process.platform === "win32" || process.platform === "darwin";
+  const pattern = caseFold ? SKILL_FILE_PATTERN : /^(profiles\/[^/]+\/)?ingredients\/skills\/[^/]+\/(.+)$/;
+  const m = pattern.exec(rel);
   if (!m) return false;
   const file = m[2];
-  // ingredient.yaml is never left out
-  if (file === "ingredient.yaml") return false;
+  // ingredient.yaml and SKILL.md are never left out
+  if (caseFold ? file.toLowerCase() === "ingredient.yaml" : file === "ingredient.yaml") return false;
+  if (caseFold ? file.toLowerCase() === "skill.md" : file === "SKILL.md") return false;
   // If the file is not ignored, it is not left out
   if (!ignored(rel)) return false;
-  // If the whole ingredient folder (its ingredient.yaml) is ignored, we do not leave files out
+  // If the whole skill folder (its ingredient.yaml) is ignored, we do not leave files out
   const prefix = rel.slice(0, rel.length - file.length); // includes trailing /
   const yamlRel = prefix + "ingredient.yaml";
   if (ignored(yamlRel)) return false;
@@ -487,6 +494,15 @@ export async function ingredientFiles(ing: LoadedIngredient): Promise<string[]> 
   if (!ing.leftOut?.length) return all;
   const leftOut = new Set(ing.leftOut);
   return all.filter((f) => !leftOut.has(f));
+}
+
+/** A `DirReader` bound to a loaded ingredient: reads through containment, lists with `ingredientFiles` for the ingredient's own directory. */
+export function ingredientReader(ing: LoadedIngredient): DirReader {
+  return {
+    readText: (abs) => readForgeText(ing.forgeRoot, abs),
+    readBytes: (abs) => readForgeFile(ing.forgeRoot, abs),
+    list: (dir) => dir === ing.dir ? ingredientFiles(ing) : listFiles(dir),
+  };
 }
 
 /**
@@ -593,6 +609,11 @@ export async function gitDirty(dir: string): Promise<boolean> {
 /** What must not reach a terminal from a file: C0, C1 and the bidirectional embeddings, overrides and isolates. */
 export const TERMINAL_UNSAFE = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/;
 const TERMINAL_UNSAFE_ALL = new RegExp(TERMINAL_UNSAFE.source, "g");
+
+/** Strip TERMINAL_UNSAFE characters from a string, for display. */
+export function cleanTerminalUnsafe(text: string): string {
+  return text.replace(TERMINAL_UNSAFE_ALL, "");
+}
 
 /** How one ignore rule is named in a message (spec 49 §4.2, Ruling 3): no path outside the tree, no control character. */
 export function shownRule(source: string, line: string, pattern: string, commonDir: string | null): string {

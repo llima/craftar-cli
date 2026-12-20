@@ -9,7 +9,7 @@ import { readWorkspaceConfig } from "../core/sync.js";
 import { containRoot, escapeDestinationLine, escapeFileLine, escapeOf, escapeSourceLine, escapingPaths, readForgeFile, readForgeText, type ContainRoot, type Escape, type EscapingPath } from "../core/contain.js";
 import YAML from "yaml";
 import { parseFrontmatter } from "../core/frontmatter.js";
-import { copyForgeForProof, removeProofCopy, scratchWriteRefusal, exists, gitUnheld, listFiles, loadForge, parseYaml, typeFolder, unheldMessage, FORGE_MANIFEST, readIngredientText, type Forge } from "../core/forge.js";
+import { copyForgeForProof, removeProofCopy, scratchWriteRefusal, exists, gitUnheld, listFiles, loadForge, parseYaml, typeFolder, unheldMessage, FORGE_MANIFEST, readIngredientText, forgeIgnore, leftOutOfIngredient, type Forge } from "../core/forge.js";
 import { writeForgeFile } from "../core/forge-write.js";
 import { manifestWithSections } from "../core/manifest-edit.js";
 import { decodeForScan, findSecrets, isUtf16Text } from "../core/secrets.js";
@@ -952,11 +952,17 @@ async function planImport(opts: ImportOptions, stage: ForgeStage): Promise<{ rep
 export class ForgeStage {
   private readonly files = new Map<string, string | Buffer>();
   private contain: Promise<ContainRoot> | null = null;
+  private ignorePromise: Promise<{ ignored: (rel: string) => boolean }> | null = null;
   constructor(readonly root: string) {}
 
   /** `import` can target a Forge that does not exist yet, so the root is resolved on first use, by its nearest ancestor. */
   private forgeRoot(): Promise<ContainRoot> {
     return (this.contain ??= containRoot(this.root));
+  }
+
+  /** Lazily compute `forgeIgnore` once per stage. */
+  private forgeIgnoreOnce(): Promise<{ ignored: (rel: string) => boolean }> {
+    return (this.ignorePromise ??= forgeIgnore(this.root));
   }
 
   write(abs: string, content: string | Buffer): void {
@@ -1019,7 +1025,12 @@ export class ForgeStage {
       list: async (dir) => {
         const prefix = dir + path.sep;
         const staged = [...this.files.keys()].filter((k) => k.startsWith(prefix)).map((k) => path.relative(dir, k).split(path.sep).join("/"));
-        return [...new Set([...staged, ...((await exists(dir)) ? await listFiles(dir) : [])])].sort();
+        // Staged files are never filtered; disk files are filtered by leftOutOfIngredient.
+        const { ignored } = await this.forgeIgnoreOnce();
+        const dirRel = path.relative(this.root, dir).split(path.sep).join("/");
+        const diskFiles = (await exists(dir)) ? await listFiles(dir) : [];
+        const filtered = diskFiles.filter((f) => !leftOutOfIngredient(`${dirRel}/${f}`, ignored));
+        return [...new Set([...staged, ...filtered])].sort();
       },
     };
   }

@@ -1,4 +1,4 @@
-import { containRoot, escapeFileLine, escapeOf, escapeRefusal, escapingRows, forgeReader } from "./core/contain.js";
+import { containRoot, escapeFileLine, escapeOf, escapeRefusal, escapingRows } from "./core/contain.js";
 import { isAbstract, mergedProfile as familyProfile, writtenBy } from "./core/profile-extends.js";
 import { Command } from "commander";
 import pc from "picocolors";
@@ -57,7 +57,7 @@ import { driftList, metadataEdits, unmanaged, type DriftRow } from "./core/drift
 import { slotLabel } from "./core/integrations.js";
 import { EXAMPLE_CONTENT_HIDDEN, carriedFile, diffReport, explainFile, explainSkip, forgeLine, newerTagLine, nextSyncLine, notProduced, orphanDriftBody, statusPath, statusReport, targetsReport, withEscapeLine } from "./core/report.js";
 import { diffIngredients, listVariants, profileOf, type Distance, type IngredientDiff } from "./core/variants.js";
-import { assertNoLinkOnPath, exists, gitDirty, gitIgnored, gitIsRepo, gitTracked, gitUnheld, ignoredPaths, loadForge, realpathOfNearest, cannotResolve, unheldMessage, type UnheldPath } from "./core/forge.js";
+import { assertNoLinkOnPath, exists, gitDirty, gitIgnored, gitIsRepo, gitTracked, gitUnheld, ignoredPaths, ingredientReader, loadForge, realpathOfNearest, cannotResolve, unheldMessage, type UnheldPath } from "./core/forge.js";
 import { writeForgeFile } from "./core/forge-write.js";
 import { applyBasePromotion, planBasePromotion, proveBasePromotion } from "./core/promote.js";
 import { applyMove, planLocalize, planShare, proveMove, type ForgeMove, type MoveCommand } from "./core/localize.js";
@@ -2785,7 +2785,7 @@ forge
       if (loadedPlan.base !== base.ref || loadedPlan.variant !== variant.ref || loadedPlan.profile !== o.profile) {
         fail(`the plan is for ${loadedPlan.base} (profile ${loadedPlan.profile}), not ${ref} (profile ${o.profile})`);
       }
-      const [baseFp, variantFp] = await Promise.all([fingerprintDir(base.dir, forgeReader(base.forgeRoot)), fingerprintDir(variant.dir, forgeReader(variant.forgeRoot))]);
+      const [baseFp, variantFp] = await Promise.all([fingerprintDir(base.dir, ingredientReader(base)), fingerprintDir(variant.dir, ingredientReader(variant))]);
       if (loadedPlan.baseFingerprint !== baseFp) fail(`the plan is stale: the base changed since it was saved`);
       if (loadedPlan.variantFingerprint !== variantFp) fail(`the plan is stale: the variant changed since it was saved`);
     }

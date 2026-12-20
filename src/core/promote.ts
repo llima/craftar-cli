@@ -3,11 +3,11 @@ import { forgeFor, holdsIngredient, isLocalMessage, localCiters, localOwners, lo
 import os from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { forgeReader, readForgeFile, readForgeText } from "./contain.js";
+import { readForgeFile, readForgeText } from "./contain.js";
 import { ProfileWrittenSchema, RecipeWrittenSchema, WorkspaceConfigSchema, type IngredientRef } from "../schema/index.js";
 import { fingerprintDir } from "./fingerprint.js";
 import { ingredientText, occupied, sourceMode, recipeFiles, resolveAll, swapEntry, unreadable, writeEdits, type ForgeWrite } from "./forge-edits.js";
-import { assertNoDirLinkIn, assertNoLinkOnPath, copyForgeForProof, removeProofCopy, scratchWriteRefusal, exists, listFiles, loadForge, parseYaml, typeFolder, type Forge, type LoadedIngredient } from "./forge.js";
+import { assertNoDirLinkIn, assertNoLinkOnPath, copyForgeForProof, removeProofCopy, scratchWriteRefusal, exists, ingredientReader, listFiles, loadForge, parseYaml, typeFolder, type Forge, type LoadedIngredient } from "./forge.js";
 import { effectiveProfile, slotLabel } from "./integrations.js";
 import { familyOf } from "./profile-extends.js";
 import { findProfileFile } from "./param-writes.js";
@@ -366,7 +366,7 @@ export async function proveBasePromotion(forge: Forge, promotion: BasePromotion)
         const to = rename(i.ref);
         if (to === i.ref) continue;
         const renamed = edited.ingredients.get(to)!;
-        if ((await fingerprintDir(renamed.dir, forgeReader(renamed.forgeRoot))) !== (await fingerprintDir(i.dir, forgeReader(i.forgeRoot)))) throw refused(q, `${to} would not hold the same files`);
+        if ((await fingerprintDir(renamed.dir, ingredientReader(renamed))) !== (await fingerprintDir(i.dir, ingredientReader(i)))) throw refused(q, `${to} would not hold the same files`);
       }
     }
   } finally {

@@ -4,7 +4,7 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { containRoot, escapeFileLine, escapeOf, escapeRefusal, escapingRows, readForgeFile, readForgeText, type Escape } from "./contain.js";
 import YAML from "yaml";
-import { loadForge, exists, listFiles, ingredientFiles, FORGE_MANIFEST, type Forge } from "./forge.js";
+import { loadForge, exists, listFiles, ingredientFiles, cleanTerminalUnsafe, FORGE_MANIFEST, type Forge } from "./forge.js";
 import { lockSchemaFor } from "./native-targets.js";
 import { resolve, substitute, type ParamLayer, type Resolution, type ResolvedIngredient, paramLayer, paramsFor, sectionKey, sectionsFor, listsOf } from "./resolve.js";
 import { climbsOut, hashNormalized, isUtf8, legacyHash, stripBom, toLf } from "./text.js";
@@ -765,15 +765,16 @@ export async function plan(ws: Workspace): Promise<Plan> {
   }
   const sections = await sectionPass(ws.forge, resolution, warnings);
 
-  // Warn about files git ignores in the Forge (once per ingredient with leftOut) and unchecked state
+  // Warn about files git ignores in the Forge (once per skill with leftOut) and unchecked state
   for (const ing of resolution.ingredients) {
     if (!ing.leftOut?.length) continue;
-    if (ing.meta.type === "mcp") continue; // MCP ingredients have no files
+    if (ing.meta.type !== "skill") continue; // only skills filter by forge-ignore
     const forgeRelDir = path.relative(ws.forge.root, ing.dir).split(path.sep).join("/");
-    const paths = ing.leftOut.map((f) => `${forgeRelDir}/${f}`);
+    const paths = ing.leftOut.map((f) => cleanTerminalUnsafe(`${forgeRelDir}/${f}`));
     const shown = paths.slice(0, 3);
     const more = paths.length > 3 ? `, and ${paths.length - 3} more` : "";
-    warnings.push(`${ing.ref}: ${paths.length} file(s) git ignores in the Forge not read: ${shown.join(", ")}${more}`);
+    const word = paths.length === 1 ? "file" : "files";
+    warnings.push(`${ing.ref}: ${paths.length} ${word} git ignores in the Forge not read: ${shown.join(", ")}${more}`);
   }
   if (ws.forge.ignoreUnchecked) {
     warnings.push("could not ask git which Forge files it ignores; every file is read");
