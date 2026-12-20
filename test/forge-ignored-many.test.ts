@@ -11,6 +11,7 @@ import { importClaudeCode } from "../src/importers/claude-code.js";
 import { profile, recipe, scenario, tmpDir, writeFiles } from "./helpers/forge.js";
 import { removeWithRetry } from "./helpers/fs.js";
 import { hermeticGit } from "./helpers/hermetic-git.js";
+import { atLeastWin32 } from "./helpers/timeouts.js";
 
 hermeticGit();
 const cleanups: Array<() => Promise<unknown>> = [];
@@ -23,7 +24,7 @@ const SKILL = "---\nname: deploy\ndescription: Use when deploying\n---\nSteps.\n
 const exists = (p: string) => fs.access(p).then(() => true, () => false);
 
 describe("a skill with many files the Forge's git ignores", () => {
-  it("leaves every one out, with one warning, and never says git could not answer", async () => {
+  it("leaves every one out, with one warning, and never says git could not answer", { timeout: atLeastWin32(60_000) }, async () => {
     // Long names so the paths together are far past what one command line can carry.
     const dir = `node_modules/${"acme-package-".repeat(12)}`;
     const N = 2500;
@@ -47,7 +48,7 @@ describe("a skill with many files the Forge's git ignores", () => {
     expect(r.warnings.filter((w) => w.startsWith(`skill deploy: ${N} files the Forge's git ignores are not imported: `))).toHaveLength(1);
     expect(r.reused).toContain("skill/deploy");
     expect(await exists(path.join(s.forgeRoot, "ingredients/skills/deploy/node_modules"))).toBe(false);
-  }, 60_000);
+  });
 });
 
 describe("a Forge folder that import creates, by its path in the repository", () => {
