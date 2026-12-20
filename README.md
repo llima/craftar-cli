@@ -844,6 +844,10 @@ Not covered — these may change in a minor or a patch: human-readable output an
 
 ## Upgrading
 
+### to 1.11.0
+
+- With a Forge given as a local folder inside a git work tree, a file inside an ingredient folder that the Forge's git ignores is no longer rendered; `sync` names it in a warning, the files it wrote before become orphans (`sync --check` fails until the next `sync`, which removes them; a hand edited one stays as `orphan-drift`). Untracked files git does not ignore, a Forge that is no repository, a Forge folder git ignores whole and a Forge given by URL read as before.
+
 ### to 1.10.1
 
 - `craftar mcp allow-writes` asks `Let craftar mcp --allow-writes write here [yes/no]: `. The answers it takes are unchanged: Enter alone, `n`, `no` and an ended input still answer no. No byte `sync` writes, no lock and no exit code changes.
