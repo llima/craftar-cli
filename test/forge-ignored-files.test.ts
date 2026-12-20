@@ -1,6 +1,6 @@
 /**
- * A local Forge's files git ignores are not read: a file inside an ingredient folder that the
- * Forge's git ignores is left out of every render and comparison, and said once per ingredient.
+ * A local Forge's files git ignores are not read: a skill's file that the
+ * Forge's git ignores is left out of every render and comparison, and said once per dir skill.
  * Untracked files that git does not ignore are still read; a Forge that is no repository, or whose
  * root git ignores whole, is read as before; a git error is said and changes nothing. Real `git`, temp dirs.
  */
@@ -130,7 +130,7 @@ describe("a local Forge's files git ignores are not read", () => {
     await expect(plan(await loadWorkspace(s.wsRoot))).resolves.toBeDefined();
   });
 
-  it("copyForgeForProof leaves out the files the real Forge's git ignores inside an ingredient, and keeps the rest", async () => {
+  it("copyForgeForProof leaves out the files the real Forge's git ignores in a dir skill, and keeps the rest", async () => {
     const s = await acme("own");
     const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "craftar-proof-"));
     cleanups.push(() => removeWithRetry(scratch));
