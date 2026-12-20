@@ -767,7 +767,7 @@ export async function ignoredPaths(root: string, paths: string[], opts: { knownR
 export async function trackedPaths(root: string, folders: string[]): Promise<{ tracked: Set<string>; unchecked: boolean }> {
   if (folders.length === 0) return { tracked: new Set(), unchecked: false };
   try {
-    const { stdout } = await execProgram("git", [...gitRead(root), "--literal-pathspecs", "ls-files", "-z", "--", ...folders]);
+    const { stdout } = await execProgram("git", [...gitRead(root), "--literal-pathspecs", "ls-files", "-z", "--", ...folders], { maxBuffer: 64 * 1024 * 1024 });
     const paths = stdout.split("\0").filter(Boolean);
     return { tracked: new Set(paths), unchecked: false };
   } catch {

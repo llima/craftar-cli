@@ -9,9 +9,8 @@ import { readWorkspaceConfig } from "../core/sync.js";
 import { containRoot, escapeDestinationLine, escapeFileLine, escapeOf, escapeSourceLine, escapingPaths, readForgeFile, readForgeText, type ContainRoot, type Escape, type EscapingPath } from "../core/contain.js";
 import YAML from "yaml";
 import { parseFrontmatter } from "../core/frontmatter.js";
-import { copyForgeForProof, removeProofCopy, scratchWriteRefusal, exists, gitUnheld, listFiles, loadForge, parseYaml, typeFolder, unheldMessage, FORGE_MANIFEST, readIngredientText, forgeIgnore, leftOutOfIngredient, cleanTerminalUnsafe, ignoredPaths, namedFiles, gitRead, trackedPaths, type Forge } from "../core/forge.js";
+import { copyForgeForProof, removeProofCopy, scratchWriteRefusal, exists, gitUnheld, listFiles, loadForge, parseYaml, typeFolder, unheldMessage, FORGE_MANIFEST, readIngredientText, forgeIgnore, leftOutOfIngredient, cleanTerminalUnsafe, ignoredPaths, namedFiles, trackedPaths, type Forge } from "../core/forge.js";
 import { writeForgeFile } from "../core/forge-write.js";
-import { execProgram } from "../core/proc.js";
 import { manifestWithSections } from "../core/manifest-edit.js";
 import { decodeForScan, findSecrets, isUtf16Text } from "../core/secrets.js";
 import { rendersServers, serverCitations, serverSecret, windowsOnlyLauncher, launcherImportWarning } from "../core/mcp-server.js";
@@ -443,7 +442,7 @@ async function planImport(opts: ImportOptions, stage: ForgeStage): Promise<{ rep
           allCandidates.push(...candidates);
           fileToCandidate.set(f, candidates);
         }
-        // One git call per skill: ignoredPaths for the candidates, trackedPaths for the folders
+        // Two git calls per skill: ignoredPaths for the candidates (on stdin), trackedPaths for the folders
         const { ignored: ignoredSet, tracked: trackedSet, unchecked } = await stage.ignoredByRules(allCandidates, candidateFolders);
         if (unchecked) anyIgnoreUnchecked = true;
         const dropped: string[] = [];
