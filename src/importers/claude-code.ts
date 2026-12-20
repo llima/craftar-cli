@@ -1000,7 +1000,7 @@ async function planImport(opts: ImportOptions, stage: ForgeStage): Promise<{ rep
 export class ForgeStage {
   private readonly files = new Map<string, string | Buffer>();
   private contain: Promise<ContainRoot> | null = null;
-  private ignorePromise: Promise<{ ignored: (rel: string) => boolean; active: boolean; unchecked: boolean }> | null = null;
+  private ignorePromise: Promise<{ ignored: (rel: string) => boolean; active: boolean; unchecked: boolean; base: string; prefix: string }> | null = null;
   constructor(readonly root: string) {}
 
   /** `import` can target a Forge that does not exist yet, so the root is resolved on first use, by its nearest ancestor. */
@@ -1009,7 +1009,7 @@ export class ForgeStage {
   }
 
   /** Lazily compute `forgeIgnore` once per stage. */
-  forgeIgnoreOnce(): Promise<{ ignored: (rel: string) => boolean; active: boolean; unchecked: boolean }> {
+  forgeIgnoreOnce(): Promise<{ ignored: (rel: string) => boolean; active: boolean; unchecked: boolean; base: string; prefix: string }> {
     return (this.ignorePromise ??= forgeIgnore(this.root));
   }
 
@@ -1024,18 +1024,29 @@ export class ForgeStage {
     if (paths.length === 0) return { ignored: new Set(), tracked: new Set(), unchecked: false };
     const once = await this.forgeIgnoreOnce();
     if (!once.active) return { ignored: new Set(), tracked: new Set(), unchecked: once.unchecked };
-    const { ignored, unchecked: ignoredUnchecked } = await ignoredPaths(this.root, paths, { knownRepo: true });
+    // When the Forge root does not exist, ask at base with prefix + path.
+    const { base, prefix } = once;
+    const queryPaths = prefix ? paths.map((p) => prefix + p) : paths;
+    const { ignored, unchecked: ignoredUnchecked } = await ignoredPaths(base, queryPaths, { knownRepo: true });
     if (ignoredUnchecked) return { ignored: new Set(), tracked: new Set(), unchecked: true };
-    // Ask git which of `paths` it tracks
+    // Map answers back: strip prefix from each ignored path.
+    const ignoredSet = new Set(
+      ignored.map((x) => (prefix && x.path.startsWith(prefix) ? x.path.slice(prefix.length) : x.path)),
+    );
+    // Ask git which of `paths` it tracks (at base with prefix).
     let tracked: Set<string>;
     try {
-      const { stdout } = await execProgram("git", [...gitRead(this.root), "ls-files", "-z", "--", ...paths]);
-      tracked = new Set(stdout.split("\0").filter(Boolean));
+      const { stdout } = await execProgram("git", [...gitRead(base), "--literal-pathspecs", "ls-files", "-z", "--", ...queryPaths]);
+      // Map answers back: strip prefix from each tracked path.
+      const raw = stdout.split("\0").filter(Boolean);
+      tracked = new Set(
+        raw.map((p) => (prefix && p.startsWith(prefix) ? p.slice(prefix.length) : p)),
+      );
     } catch {
       // ls-files failed: fail open with unchecked
       return { ignored: new Set(), tracked: new Set(), unchecked: true };
     }
-    return { ignored: new Set(ignored.map((x) => x.path)), tracked, unchecked: false };
+    return { ignored: ignoredSet, tracked, unchecked: false };
   }
 
   write(abs: string, content: string | Buffer): void {

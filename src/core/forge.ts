@@ -443,21 +443,64 @@ export async function gitHasCommit(dir: string): Promise<boolean> {
  * The loader needs every ignored file under the skills at once; import asks per path through `ignoredPaths`
  * because the file it decides about may not exist in the Forge.
  */
-export async function forgeIgnore(root: string): Promise<{ ignored: (rel: string) => boolean; unchecked: boolean; any: boolean; active: boolean }> {
+/**
+ * Ask git once per Forge which files it ignores; `ignored(rel)` is true when `rel` (Forge-relative POSIX)
+ * equals an ignored entry or sits inside an ignored directory. Fails OPEN: when git cannot answer, nothing
+ * is left out and `unchecked` is true. `any` is true only when the `ls-files` listing returned at least one entry
+ * under a skills folder or a parent directory of one. `active` is true only when the Forge is a repository,
+ * its root is not ignored, and git answered (not `unchecked`).
+ *
+ * When `root` does not exist, the check runs at `base` (the nearest existing ancestor), and `prefix` holds the
+ * relative path from `base` to `root` with a trailing `/`. A caller that asks about a path `p` under `root`
+ * passes `prefix + p` to git and maps the answer back to `p`. When `root` exists, `base === root` and `prefix`
+ * is empty.
+ *
+ * The loader needs every ignored file under the skills at once; import asks per path through `ignoredPaths`
+ * because the file it decides about may not exist in the Forge.
+ */
+export async function forgeIgnore(root: string): Promise<{ ignored: (rel: string) => boolean; unchecked: boolean; any: boolean; active: boolean; base: string; prefix: string }> {
+  // When root does not exist, walk up to the nearest existing ancestor.
+  let base = root;
+  while (!(await exists(base))) {
+    const parent = path.dirname(base);
+    if (parent === base) {
+      // Reached filesystem root with nothing existing: nothing is ignored.
+      return { ignored: () => false, unchecked: false, any: false, active: false, base: root, prefix: "" };
+    }
+    base = parent;
+  }
+  const rel = base === root ? "" : path.relative(base, root).split(path.sep).join("/");
+  const prefix = rel ? rel + "/" : "";
+
   // Not a repository: nothing is ignored.
-  if (!(await gitIsRepo(root))) return { ignored: () => false, unchecked: false, any: false, active: false };
+  if (!(await gitIsRepo(base))) return { ignored: () => false, unchecked: false, any: false, active: false, base, prefix };
   // The Forge root itself is ignored by an enclosing repository: treat as not a repository for this purpose.
+  // When root does not exist, check whether it would be ignored at base.
+  const checkTarget = rel || ".";
   try {
-    await execProgram("git", [...gitRead(root), "check-ignore", "-q", "--", "."]);
+    await execProgram("git", [...gitRead(base), "check-ignore", "-q", "--", checkTarget]);
     // exit 0: the root is ignored; nothing is left out
-    return { ignored: () => false, unchecked: false, any: false, active: false };
+    return { ignored: () => false, unchecked: false, any: false, active: false, base, prefix };
   } catch (e) {
     const code = (e as { code?: number }).code;
     // exit 1: the root is not ignored; go on
     if (code !== 1) {
       // any other error: fail open
-      return { ignored: () => false, unchecked: true, any: false, active: false };
+      return { ignored: () => false, unchecked: true, any: false, active: false, base, prefix };
     }
+  }
+  // When root does not exist, there is no ls-files to run: nothing exists there yet.
+  // The rule asked at base for prefix + p is the same rule git applies once the folder exists,
+  // so one cached answer per ForgeStage is fine.
+  if (base !== root) {
+    return {
+      ignored: () => false,
+      unchecked: false,
+      any: false,
+      active: true,
+      base,
+      prefix,
+    };
   }
   // List ignored files and directories with ls-files, restricted to the trees that hold ingredients.
   // A Forge read by URL is a fresh `git worktree add` checkout, so it holds no ignored file and `any` is false there.
@@ -466,7 +509,7 @@ export async function forgeIgnore(root: string): Promise<{ ignored: (rel: string
     ({ stdout } = await execProgram("git", [...gitRead(root), "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--", "ingredients", "profiles"], { maxBuffer: 64 * 1024 * 1024 }));
   } catch {
     // git failure: fail open
-    return { ignored: () => false, unchecked: true, any: false, active: false };
+    return { ignored: () => false, unchecked: true, any: false, active: false, base, prefix };
   }
   // Parse NUL-separated output: entries ending in `/` are directories
   const entries = stdout.split("\0").filter(Boolean);
@@ -486,6 +529,8 @@ export async function forgeIgnore(root: string): Promise<{ ignored: (rel: string
     unchecked: false,
     any: hasSkillEntry,
     active: true,
+    base,
+    prefix,
   };
 }
 
