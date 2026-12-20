@@ -54,11 +54,12 @@ describe("a skill with many files the Forge's git ignores", () => {
 
 describe("a skill whose base tracks many files", () => {
   it("still leaves out the file git ignores: the tracked listing is read whole", { timeout: atLeastWin32(60_000) }, async () => {
-    // 6000 tracked files with long names: `ls-files -z` prints well over 1 MB for the skill's folders.
-    const dir = `lib/${"acme-package-".repeat(12)}/${"acme-module-".repeat(12)}`;
-    const N = 6000;
+    // 14000 tracked files: `ls-files -z` prints over 1 MB for the skill's folders, while every Forge path stays
+    // under 100 characters, well within what git for Windows accepts without core.longpaths.
+    const dir = "lib/acme-package-acme-package";
+    const N = 14000;
     const files: Record<string, string> = { "SKILL.md": SKILL };
-    for (let i = 0; i < N; i++) files[`${dir}/module-${i}.js`] = "x\n";
+    for (let i = 0; i < N; i++) files[`${dir}/module-${String(i).padStart(5, "0")}-acme-acme-acme.js`] = "x\n";
     const s = await scenario(
       {
         ingredients: [{ meta: { type: "skill", name: "deploy", layout: "dir" }, files }],
