@@ -9,7 +9,7 @@ import { readWorkspaceConfig } from "../core/sync.js";
 import { containRoot, escapeDestinationLine, escapeFileLine, escapeOf, escapeSourceLine, escapingPaths, readForgeFile, readForgeText, type ContainRoot, type Escape, type EscapingPath } from "../core/contain.js";
 import YAML from "yaml";
 import { parseFrontmatter } from "../core/frontmatter.js";
-import { copyForgeForProof, removeProofCopy, scratchWriteRefusal, exists, gitUnheld, listFiles, loadForge, parseYaml, typeFolder, unheldMessage, FORGE_MANIFEST, readIngredientText, forgeIgnore, leftOutOfIngredient, cleanTerminalUnsafe, type Forge } from "../core/forge.js";
+import { copyForgeForProof, removeProofCopy, scratchWriteRefusal, exists, gitUnheld, listFiles, loadForge, parseYaml, typeFolder, unheldMessage, FORGE_MANIFEST, readIngredientText, forgeIgnore, leftOutOfIngredient, cleanTerminalUnsafe, ignoredPaths, type Forge } from "../core/forge.js";
 import { writeForgeFile } from "../core/forge-write.js";
 import { manifestWithSections } from "../core/manifest-edit.js";
 import { decodeForScan, findSecrets, isUtf16Text } from "../core/secrets.js";
@@ -422,18 +422,33 @@ async function planImport(opts: ImportOptions, stage: ForgeStage): Promise<{ rep
         continue;
       }
       // For dir layout skills, filter out files the Forge's git ignores (spec 1.11.0 upgrade path).
+      // Ask git's rules, not which files the Forge holds: a fresh clone may not have the ignored file.
       if (emitted.meta.type === "skill" && emitted.meta.layout === "dir") {
-        const { ignored } = await stage.forgeIgnoreOnce();
-        const dropped: string[] = [];
+        // Build all candidate paths for this skill's files plus their ingredient.yaml paths
+        const allCandidates: string[] = [];
+        const fileToCandidate = new Map<string, string[]>();
         for (const f of Object.keys(emitted.files)) {
-          // leftOutOfIngredient already refuses SKILL.md, so no need to check it here.
-          // Check the three possible Forge-relative candidates.
           const candidates = [
             `ingredients/skills/${e.name}/${f}`,
             `ingredients/skills/${e.name}--${opts.profileName}/${f}`,
             `profiles/${opts.profileName}/ingredients/skills/${e.name}/${f}`,
           ];
-          if (candidates.some((c) => leftOutOfIngredient(c, ignored))) {
+          // Also add the ingredient.yaml paths for each folder
+          const yamlCandidates = [
+            `ingredients/skills/${e.name}/ingredient.yaml`,
+            `ingredients/skills/${e.name}--${opts.profileName}/ingredient.yaml`,
+            `profiles/${opts.profileName}/ingredients/skills/${e.name}/ingredient.yaml`,
+          ];
+          allCandidates.push(...candidates, ...yamlCandidates);
+          fileToCandidate.set(f, candidates);
+        }
+        // One git call per skill
+        const ignoredSet = await stage.ignoredByRules(allCandidates);
+        const dropped: string[] = [];
+        for (const f of Object.keys(emitted.files)) {
+          const candidates = fileToCandidate.get(f)!;
+          // leftOutOfIngredient checks: not ingredient.yaml, not SKILL.md, candidate ignored, folder's yaml not ignored
+          if (candidates.some((c) => leftOutOfIngredient(c, (p) => ignoredSet.has(p)))) {
             dropped.push(f);
             delete emitted.files[f];
             if (emitted.scan[f] !== undefined) delete emitted.scan[f];
@@ -905,7 +920,7 @@ async function planImport(opts: ImportOptions, stage: ForgeStage): Promise<{ rep
 
   /* ---- recipes ---- */
   const recipesDir = path.join(forge, "recipes");
-  const isVariant = (ref: string) => report.variants.some((v) => v.name === ref);
+  const isVariant = (ref: string) => ref.endsWith(`--${opts.profileName}`) || report.variants.some((v) => v.name === ref);
   const recipeOpts: RecipeOptions = { stage, dir: recipesDir, profile: opts.profileName, forge: ctx.forge, report, currentRules: currentRuleOrder(ctx.forge, opts.profileName), agentsMdOnly: primary?.agentsMdOnly ?? new Set(), runLocals: new Set(runLocals) };
 
   // Spec 51 §4.5: the importing profile's own recipes, at schema 8 and above.
@@ -979,7 +994,7 @@ async function planImport(opts: ImportOptions, stage: ForgeStage): Promise<{ rep
 export class ForgeStage {
   private readonly files = new Map<string, string | Buffer>();
   private contain: Promise<ContainRoot> | null = null;
-  private ignorePromise: Promise<{ ignored: (rel: string) => boolean }> | null = null;
+  private ignorePromise: Promise<{ ignored: (rel: string) => boolean; active: boolean }> | null = null;
   constructor(readonly root: string) {}
 
   /** `import` can target a Forge that does not exist yet, so the root is resolved on first use, by its nearest ancestor. */
@@ -988,8 +1003,21 @@ export class ForgeStage {
   }
 
   /** Lazily compute `forgeIgnore` once per stage. */
-  forgeIgnoreOnce(): Promise<{ ignored: (rel: string) => boolean }> {
+  forgeIgnoreOnce(): Promise<{ ignored: (rel: string) => boolean; active: boolean }> {
     return (this.ignorePromise ??= forgeIgnore(this.root));
+  }
+
+  /**
+   * Ask the Forge's git ignore rules whether any of `paths` (Forge-relative POSIX) would be ignored.
+   * Returns the set of paths that are ignored. When `forgeIgnoreOnce().active` is false, or `paths`
+   * is empty, returns an empty set. Calls `ignoredPaths` once; fails open (whatever it returns is used).
+   */
+  async ignoredByRules(paths: string[]): Promise<Set<string>> {
+    if (paths.length === 0) return new Set();
+    const { active } = await this.forgeIgnoreOnce();
+    if (!active) return new Set();
+    const { ignored } = await ignoredPaths(this.root, paths, { knownRepo: true });
+    return new Set(ignored.map((x) => x.path));
   }
 
   write(abs: string, content: string | Buffer): void {
@@ -1692,6 +1720,14 @@ async function writeIngredient(
         report.variants.push({ name: `${meta.type}/${name}`, reason: `unchanged ${meta.type}/${as} variant holding {{${RULES_INDEX_KEY}}}` });
         // F9: a kept variant pins every key it cites, under every target (decide()'s citedAll).
         pin(run.ctx, [...citedKeys(expandedTexts(v, S))], map);
+        return `${meta.type}/${name}`;
+      }
+    }
+    // Check if an existing variant matches the workspace: if so, reuse it instead of overwriting.
+    if (await stage.exists(path.join(variantDir, "ingredient.yaml"))) {
+      const variantFingerprint = await fingerprintDir(variantDir, stage.reader(), comparedMeta);
+      if (variantFingerprint === fingerprint) {
+        report.reused.push(`${meta.type}/${name}`);
         return `${meta.type}/${name}`;
       }
     }

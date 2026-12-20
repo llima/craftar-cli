@@ -438,22 +438,26 @@ export async function gitHasCommit(dir: string): Promise<boolean> {
  * Ask git once per Forge which files it ignores; `ignored(rel)` is true when `rel` (Forge-relative POSIX)
  * equals an ignored entry or sits inside an ignored directory. Fails OPEN: when git cannot answer, nothing
  * is left out and `unchecked` is true. `any` is true only when the `ls-files` listing returned at least one entry
- * under a skills folder or a parent directory of one.
+ * under a skills folder or a parent directory of one. `active` is true only when the Forge is a repository,
+ * its root is not ignored, and git answered (not `unchecked`).
+ *
+ * The loader needs every ignored file under the skills at once; import asks per path through `ignoredPaths`
+ * because the file it decides about may not exist in the Forge.
  */
-export async function forgeIgnore(root: string): Promise<{ ignored: (rel: string) => boolean; unchecked: boolean; any: boolean }> {
+export async function forgeIgnore(root: string): Promise<{ ignored: (rel: string) => boolean; unchecked: boolean; any: boolean; active: boolean }> {
   // Not a repository: nothing is ignored.
-  if (!(await gitIsRepo(root))) return { ignored: () => false, unchecked: false, any: false };
+  if (!(await gitIsRepo(root))) return { ignored: () => false, unchecked: false, any: false, active: false };
   // The Forge root itself is ignored by an enclosing repository: treat as not a repository for this purpose.
   try {
     await execProgram("git", [...gitRead(root), "check-ignore", "-q", "--", "."]);
     // exit 0: the root is ignored; nothing is left out
-    return { ignored: () => false, unchecked: false, any: false };
+    return { ignored: () => false, unchecked: false, any: false, active: false };
   } catch (e) {
     const code = (e as { code?: number }).code;
     // exit 1: the root is not ignored; go on
     if (code !== 1) {
       // any other error: fail open
-      return { ignored: () => false, unchecked: true, any: false };
+      return { ignored: () => false, unchecked: true, any: false, active: false };
     }
   }
   // List ignored files and directories with ls-files, restricted to the trees that hold ingredients.
@@ -463,7 +467,7 @@ export async function forgeIgnore(root: string): Promise<{ ignored: (rel: string
     ({ stdout } = await execProgram("git", [...gitRead(root), "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--", "ingredients", "profiles"], { maxBuffer: 64 * 1024 * 1024 }));
   } catch {
     // git failure: fail open
-    return { ignored: () => false, unchecked: true, any: false };
+    return { ignored: () => false, unchecked: true, any: false, active: false };
   }
   // Parse NUL-separated output: entries ending in `/` are directories
   const entries = stdout.split("\0").filter(Boolean);
@@ -482,6 +486,7 @@ export async function forgeIgnore(root: string): Promise<{ ignored: (rel: string
     },
     unchecked: false,
     any: hasSkillEntry,
+    active: true,
   };
 }
 
