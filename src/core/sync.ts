@@ -765,17 +765,6 @@ export async function plan(ws: Workspace): Promise<Plan> {
   }
   const sections = await sectionPass(ws.forge, resolution, warnings);
 
-  // Warn about files git ignores in the Forge (once per skill with leftOut) and unchecked state
-  for (const ing of resolution.ingredients) {
-    if (!ing.leftOut?.length) continue;
-    if (ing.meta.type !== "skill") continue; // only skills filter by forge-ignore
-    const forgeRelDir = path.relative(ws.forge.root, ing.dir).split(path.sep).join("/");
-    const paths = ing.leftOut.map((f) => cleanTerminalUnsafe(`${forgeRelDir}/${f}`));
-    const shown = paths.slice(0, 3);
-    const more = paths.length > 3 ? `, and ${paths.length - 3} more` : "";
-    const word = paths.length === 1 ? "file" : "files";
-    warnings.push(`${ing.ref}: ${paths.length} ${word} git ignores in the Forge not read: ${shown.join(", ")}${more}`);
-  }
   if (ws.forge.ignoreUnchecked) {
     warnings.push("could not ask git which Forge files it ignores; every file is read");
   }
@@ -909,6 +898,23 @@ export async function plan(ws: Workspace): Promise<Plan> {
   // guard all cover the service files.
   files.push(...(await planServices(ctx)));
   assertInsideWorkspace(files);
+
+  // Warn about files git ignores in the Forge (once per dir skill with leftOut that the plan writes).
+  // The warning names the ref in its own words, only when a file would have been written for that skill.
+  const plannedRefs = new Set(files.map((f) => f.ingredient));
+  for (const ing of resolution.ingredients) {
+    if (!ing.leftOut?.length) continue;
+    if (ing.meta.type !== "skill" || ing.meta.layout !== "dir") continue;
+    if (!plannedRefs.has(ing.ref)) continue;
+    const forgeRelDir = path.relative(ws.forge.root, ing.dir).split(path.sep).join("/");
+    const paths = ing.leftOut.map((f) => cleanTerminalUnsafe(`${forgeRelDir}/${f}`));
+    const shown = paths.slice(0, 3);
+    const more = paths.length > 3 ? `, and ${paths.length - 3} more` : "";
+    const word = paths.length === 1 ? "file" : "files";
+    const verb = paths.length === 1 ? "is" : "are";
+    warnings.push(`${ing.ref}: ${paths.length} ${word} git ignores in the Forge ${verb} not read: ${shown.join(", ")}${more}`);
+  }
+
   const missing: Plan["missingParams"] = [];
   const declared = declaredWithoutValue({ resolution });
   // Keys declared by ANY resolved ingredient (with or without default) — for the warning condition

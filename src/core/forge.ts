@@ -28,6 +28,42 @@ import { readsRecipeSections, recipeSectionsNearMiss } from "./recipe-sections.j
 import { checkFamilies, familyOf, profileExtendsNearMiss, readsProfileExtends } from "./profile-extends.js";
 import { allowsTarget, nativeTargetNearMiss } from "./native-targets.js";
 
+/** Whether the platform folds case for file paths (win32, darwin). */
+const CASE_FOLD = process.platform === "win32" || process.platform === "darwin";
+
+/** The pattern for a file inside a skill folder: `(profiles/<p>/)?ingredients/skills/<name>/<file>`. With `i` flag on CASE_FOLD platforms. */
+const SKILL_FILE_PATTERN = CASE_FOLD
+  ? /^(profiles\/[^/]+\/)?ingredients\/skills\/[^/]+\/(.+)$/i
+  : /^(profiles\/[^/]+\/)?ingredients\/skills\/[^/]+\/(.+)$/;
+
+/** Pattern to check if an entry is under a skills folder (or is a parent directory that could contain skills). */
+const SKILL_FOLDER_PATTERN = CASE_FOLD
+  ? /^(profiles\/[^/]+\/)?ingredients\/skills(\/|$)/i
+  : /^(profiles\/[^/]+\/)?ingredients\/skills(\/|$)/;
+
+/** Parent directories that could contain skill folders. */
+const SKILL_PARENTS = CASE_FOLD
+  ? ["ingredients/", "profiles/"]
+  : ["ingredients/", "profiles/"];
+
+/** Whether `entry` (Forge-relative POSIX, possibly with trailing `/` for directories) lies under or is a parent of a skills folder. */
+function isSkillRelated(entry: string): boolean {
+  const q = CASE_FOLD ? entry.toLowerCase() : entry;
+  // Check if it's a path under a skills folder
+  if (SKILL_FOLDER_PATTERN.test(q)) return true;
+  // Check if it's a parent directory of a skills folder (ingredients/, profiles/, profiles/<p>/, profiles/<p>/ingredients/, ingredients/skills/, profiles/<p>/ingredients/skills/)
+  const parents = [
+    "ingredients/",
+    "profiles/",
+    "ingredients/skills/",
+  ];
+  for (const p of parents) if (q === p) return true;
+  // profiles/<p>/ or profiles/<p>/ingredients/ or profiles/<p>/ingredients/skills/
+  const profileMatch = /^profiles\/[^/]+\/(ingredients\/(skills\/)?)?$/;
+  if ((CASE_FOLD ? profileMatch : profileMatch).test(q)) return true;
+  return false;
+}
+
 export interface LoadedIngredient {
   ref: IngredientRef;
   dir: string;
@@ -169,7 +205,7 @@ export async function loadForge(root: string, opts: { home?: string } = {}): Pro
     listNearMiss(`${posixRel(dir)}/ingredient.yaml`, meta.params);
     checkTargets(`${posixRel(dir)}/ingredient.yaml`, meta.targets);
     if (ingredients.has(ref)) throw new Error(`duplicate ingredient ${ref} (${dir})`);
-    const leftOut = await leftOutOf(dir);
+    const leftOut = meta.type === "skill" ? await leftOutOf(dir) : undefined;
     ingredients.set(ref, { ref, dir, meta, forgeRoot: contain, ...(leftOut ? { leftOut } : {}) });
     ingredientPaths.set(ref, posixRel(dir));
   }
@@ -294,7 +330,7 @@ export async function loadForge(root: string, opts: { home?: string } = {}): Pro
           continue;
         }
         seenRefs.set(ref.toLowerCase(), at);
-        const leftOut = await leftOutOf(dir);
+        const leftOut = meta.type === "skill" ? await leftOutOf(dir) : undefined;
         layer.ingredients.set(ref, { ref, dir, meta, forgeRoot: sub, ...(leftOut ? { leftOut } : {}) });
         pathsHere.set(ref, at);
       }
@@ -411,7 +447,7 @@ export async function gitHasCommit(dir: string): Promise<boolean> {
  * Ask git once per Forge which files it ignores; `ignored(rel)` is true when `rel` (Forge-relative POSIX)
  * equals an ignored entry or sits inside an ignored directory. Fails OPEN: when git cannot answer, nothing
  * is left out and `unchecked` is true. `any` is true only when the `ls-files` listing returned at least one entry
- * under the trees that hold ingredients.
+ * under a skills folder or a parent directory of one.
  */
 export async function forgeIgnore(root: string): Promise<{ ignored: (rel: string) => boolean; unchecked: boolean; any: boolean }> {
   // Not a repository: nothing is ignored.
@@ -440,13 +476,13 @@ export async function forgeIgnore(root: string): Promise<{ ignored: (rel: string
   }
   // Parse NUL-separated output: entries ending in `/` are directories
   const entries = stdout.split("\0").filter(Boolean);
-  // On win32 and darwin, compare lowercased: the loader spells `ingredients` as code does, git prints the disk spelling.
-  const caseFold = process.platform === "win32" || process.platform === "darwin";
-  const files = new Set<string>(caseFold ? entries.filter((e) => !e.endsWith("/")).map((e) => e.toLowerCase()) : entries.filter((e) => !e.endsWith("/")));
-  const dirs: string[] = caseFold ? entries.filter((e) => e.endsWith("/")).map((e) => e.toLowerCase()) : entries.filter((e) => e.endsWith("/"));
+  const files = new Set<string>(CASE_FOLD ? entries.filter((e) => !e.endsWith("/")).map((e) => e.toLowerCase()) : entries.filter((e) => !e.endsWith("/")));
+  const dirs: string[] = CASE_FOLD ? entries.filter((e) => e.endsWith("/")).map((e) => e.toLowerCase()) : entries.filter((e) => e.endsWith("/"));
+  // `any` is true only when at least one entry lies under a skills folder or is a parent of one.
+  const hasSkillEntry = entries.some(isSkillRelated);
   return {
     ignored: (rel: string) => {
-      const q = caseFold ? rel.toLowerCase() : rel;
+      const q = CASE_FOLD ? rel.toLowerCase() : rel;
       if (files.has(q)) return true;
       for (const d of dirs) {
         if (q.startsWith(d)) return true;
@@ -454,12 +490,9 @@ export async function forgeIgnore(root: string): Promise<{ ignored: (rel: string
       return false;
     },
     unchecked: false,
-    any: entries.length > 0,
+    any: hasSkillEntry,
   };
 }
-
-/** The pattern for a file inside a skill folder: `(profiles/<p>/)?ingredients/skills/<name>/<file>`. */
-const SKILL_FILE_PATTERN = /^(profiles\/[^/]+\/)?ingredients\/skills\/[^/]+\/(.+)$/i;
 
 /**
  * Whether `rel` (Forge-relative POSIX) lies inside a skill folder and git ignores it, while the skill's
@@ -468,15 +501,12 @@ const SKILL_FILE_PATTERN = /^(profiles\/[^/]+\/)?ingredients\/skills\/[^/]+\/(.+
  * and by `copyForgeForProof` so they agree on which files to leave out.
  */
 export function leftOutOfIngredient(rel: string, ignored: (rel: string) => boolean): boolean {
-  // On win32 and darwin, compare without case: the loader spells `ingredients/skills` as code does.
-  const caseFold = process.platform === "win32" || process.platform === "darwin";
-  const pattern = caseFold ? SKILL_FILE_PATTERN : /^(profiles\/[^/]+\/)?ingredients\/skills\/[^/]+\/(.+)$/;
-  const m = pattern.exec(rel);
+  const m = SKILL_FILE_PATTERN.exec(rel);
   if (!m) return false;
   const file = m[2];
   // ingredient.yaml and SKILL.md are never left out
-  if (caseFold ? file.toLowerCase() === "ingredient.yaml" : file === "ingredient.yaml") return false;
-  if (caseFold ? file.toLowerCase() === "skill.md" : file === "SKILL.md") return false;
+  if (CASE_FOLD ? file.toLowerCase() === "ingredient.yaml" : file === "ingredient.yaml") return false;
+  if (CASE_FOLD ? file.toLowerCase() === "skill.md" : file === "SKILL.md") return false;
   // If the file is not ignored, it is not left out
   if (!ignored(rel)) return false;
   // If the whole skill folder (its ingredient.yaml) is ignored, we do not leave files out
@@ -617,7 +647,6 @@ export function cleanTerminalUnsafe(text: string): string {
 
 /** How one ignore rule is named in a message (spec 49 §4.2, Ruling 3): no path outside the tree, no control character. */
 export function shownRule(source: string, line: string, pattern: string, commonDir: string | null): string {
-  const clean = (t: string) => t.replace(TERMINAL_UNSAFE_ALL, "");
   const slashed = (t: string) => {
     const p = t.replace(/\\/g, "/");
     return process.platform === "win32" ? p.toLowerCase() : p;
@@ -626,9 +655,9 @@ export function shownRule(source: string, line: string, pattern: string, commonD
   let where: string;
   if (absolute) where = commonDir !== null && slashed(source) === `${slashed(commonDir)}/info/exclude` ? ".git/info/exclude" : "core.excludesFile";
   // In the tree a source is a .gitignore or the exclude file, reported from the top; a core.excludesFile can be spelled relative.
-  else where = !climbsOut(source) && (source === ".git/info/exclude" || path.posix.basename(source) === ".gitignore") ? clean(source) : "core.excludesFile";
+  else where = !climbsOut(source) && (source === ".git/info/exclude" || path.posix.basename(source) === ".gitignore") ? cleanTerminalUnsafe(source) : "core.excludesFile";
   const at = `${where}:${/^\d+$/.test(line) ? line : "?"}`;
-  const shown = clean(pattern);
+  const shown = cleanTerminalUnsafe(pattern);
   return findSecrets(shown).length > 0 ? at : `${at} ${shown}`;
 }
 
