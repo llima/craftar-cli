@@ -1,5 +1,5 @@
 /**
- * Import asks git about a skill's files in a way that holds for any number of files, and asks a Forge folder it
+ * Import asks git about a skill's files in a way that holds for any number of files, ignored or tracked, and asks a Forge folder it
  * creates by its path inside the repository, so a rule anchored there applies and a rule anchored elsewhere does
  * not. Real `git`, temp dirs.
  */
@@ -19,15 +19,16 @@ afterEach(async () => {
   while (cleanups.length) await cleanups.pop()!();
 });
 const git = (cwd: string, ...a: string[]) =>
-  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...a], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...a], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 });
 const SKILL = "---\nname: deploy\ndescription: Use when deploying\n---\nSteps.\n";
 const exists = (p: string) => fs.access(p).then(() => true, () => false);
 
 describe("a skill with many files the Forge's git ignores", () => {
   it("leaves every one out, with one warning, and never says git could not answer", { timeout: atLeastWin32(60_000) }, async () => {
-    // Long names so the paths together are far past what one command line can carry.
-    const dir = `node_modules/${"acme-package-".repeat(12)}`;
-    const N = 2500;
+    // Long names, 6000 files: three candidate paths per file come to about 6 MB, past the argument limit of
+    // every platform's command line (Linux's whole-argument limit is commonly 2 MB; Windows' is far lower).
+    const dir = `node_modules/${"acme-package-".repeat(12)}/${"acme-module-".repeat(12)}`;
+    const N = 6000;
     const wsFiles: Record<string, string> = { ".claude/skills/deploy/SKILL.md": SKILL };
     for (let i = 0; i < N; i++) wsFiles[`.claude/skills/deploy/${dir}/module-${i}.js`] = "x\n";
     const s = await scenario(
@@ -48,6 +49,35 @@ describe("a skill with many files the Forge's git ignores", () => {
     expect(r.warnings.filter((w) => w.startsWith(`skill deploy: ${N} files the Forge's git ignores are not imported: `))).toHaveLength(1);
     expect(r.reused).toContain("skill/deploy");
     expect(await exists(path.join(s.forgeRoot, "ingredients/skills/deploy/node_modules"))).toBe(false);
+  });
+});
+
+describe("a skill whose base tracks many files", () => {
+  it("still leaves out the file git ignores: the tracked listing is read whole", { timeout: atLeastWin32(60_000) }, async () => {
+    // 6000 tracked files with long names: `ls-files -z` prints well over 1 MB for the skill's folders.
+    const dir = `lib/${"acme-package-".repeat(12)}/${"acme-module-".repeat(12)}`;
+    const N = 6000;
+    const files: Record<string, string> = { "SKILL.md": SKILL };
+    for (let i = 0; i < N; i++) files[`${dir}/module-${i}.js`] = "x\n";
+    const s = await scenario(
+      {
+        ingredients: [{ meta: { type: "skill", name: "deploy", layout: "dir" }, files }],
+        recipes: [recipe("base", ["skill/deploy"])],
+        profiles: [profile("acme", ["base"], ["claude-code"])],
+      },
+      { config: { profile: "acme" }, files: { ".claude/skills/deploy/SKILL.md": SKILL, ".claude/skills/deploy/x.pyc": "\u0000\u0001" } },
+    );
+    cleanups.push(s.cleanup);
+    await writeFiles(s.forgeRoot, { ".gitignore": "*.pyc\n" });
+    git(s.forgeRoot, "init", "-q", "-b", "main");
+    git(s.forgeRoot, "add", "-A");
+    git(s.forgeRoot, "commit", "-qm", "init");
+    expect(git(s.forgeRoot, "ls-files", "-z", "--", "ingredients/skills/deploy").length).toBeGreaterThan(1024 * 1024);
+    const r = await importClaudeCode({ workspaceRoot: s.wsRoot, forgeRoot: s.forgeRoot, profileName: "acme" });
+    expect(r.warnings.join("\n")).not.toMatch(/could not ask git/);
+    expect(r.warnings).toContain("skill deploy: 1 file the Forge's git ignores is not imported: .claude/skills/deploy/x.pyc");
+    expect(await exists(path.join(s.forgeRoot, "ingredients/skills/deploy--acme/x.pyc"))).toBe(false);
+    expect(await exists(path.join(s.forgeRoot, "ingredients/skills/deploy/x.pyc"))).toBe(false);
   });
 });
 
