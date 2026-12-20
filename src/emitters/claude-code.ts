@@ -1,6 +1,6 @@
 import path from "node:path";
 import { serializeFrontmatter } from "../core/frontmatter.js";
-import { listFiles } from "../core/forge.js";
+import { ingredientFiles } from "../core/forge.js";
 import { decodeForScan } from "../core/secrets.js";
 import {
   authEnvNames,
@@ -140,7 +140,7 @@ export const claudeCode: Emitter<"claude-code"> = {
             out.push(await textFile(ctx, path, text, t, ing.ref));
           } else {
             // Directory skill: resolve .md files, scan others
-            for (const f of await listFiles(ing.dir)) {
+            for (const f of await ingredientFiles(ing)) {
               if (f === "ingredient.yaml") continue;
               const path = `.claude/skills/${outName(m)}/${f}`;
               if (claudeResolves(m, f, ing.dir)) {

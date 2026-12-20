@@ -4,7 +4,7 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { containRoot, escapeFileLine, escapeOf, escapeRefusal, escapingRows, readForgeFile, readForgeText, type Escape } from "./contain.js";
 import YAML from "yaml";
-import { loadForge, exists, listFiles, FORGE_MANIFEST, type Forge } from "./forge.js";
+import { loadForge, exists, listFiles, ingredientFiles, FORGE_MANIFEST, type Forge } from "./forge.js";
 import { lockSchemaFor } from "./native-targets.js";
 import { resolve, substitute, type ParamLayer, type Resolution, type ResolvedIngredient, paramLayer, paramsFor, sectionKey, sectionsFor, listsOf } from "./resolve.js";
 import { climbsOut, hashNormalized, isUtf8, legacyHash, stripBom, toLf } from "./text.js";
@@ -601,7 +601,7 @@ async function sectionPass(forge: Forge, resolution: Resolution, warnings: strin
     // Spec 50 §15 item 11: at the metadata gate a file may not be spelled as forge diff names a metadata field — for
     // every type, as forge diff checks.
     if (ing.meta.type === "mcp" && !resolution.metadataParams) continue; // no file, so no marker: a value keyed mcp/<name> is warned below
-    const rels = await listFiles(ing.dir);
+    const rels = await ingredientFiles(ing);
     const clash = resolution.metadataParams ? metadataFileClash(ing.ref, rels) : null;
     if (clash) throw new Error(clash);
     if (ing.meta.type === "mcp") continue;
@@ -764,6 +764,21 @@ export async function plan(ws: Workspace): Promise<Plan> {
     for (const u of undeclaredLists(resolution.listKeys, layers)) warnings.push(undeclaredListWarning(u.key, u.layer));
   }
   const sections = await sectionPass(ws.forge, resolution, warnings);
+
+  // Warn about files git ignores in the Forge (once per ingredient with leftOut) and unchecked state
+  for (const ing of resolution.ingredients) {
+    if (!ing.leftOut?.length) continue;
+    if (ing.meta.type === "mcp") continue; // MCP ingredients have no files
+    const forgeRelDir = path.relative(ws.forge.root, ing.dir).split(path.sep).join("/");
+    const paths = ing.leftOut.map((f) => `${forgeRelDir}/${f}`);
+    const shown = paths.slice(0, 3);
+    const more = paths.length > 3 ? `, and ${paths.length - 3} more` : "";
+    warnings.push(`${ing.ref}: ${paths.length} file(s) git ignores in the Forge not read: ${shown.join(", ")}${more}`);
+  }
+  if (ws.forge.ignoreUnchecked) {
+    warnings.push("could not ask git which Forge files it ignores; every file is read");
+  }
+
   /** Unresolved placeholder → refs of the ingredients citing it. */
   const missingParams = new Map<string, Set<string>>();
   /** Ingredient ref → the placeholders the files rendered for it cite, after section expansion. */

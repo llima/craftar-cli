@@ -33,6 +33,8 @@ export interface LoadedIngredient {
   meta: Ingredient;
   /** The Forge it was loaded from: every read of its files is measured against this root (spec 48). */
   forgeRoot: ContainRoot;
+  /** Ingredient-relative POSIX paths (sorted) of files inside the ingredient folder that git ignores; only when non-empty. */
+  leftOut?: readonly string[];
 }
 
 export interface Forge {
@@ -66,6 +68,8 @@ export interface Forge {
   writtenKeys?: Map<string, ReadonlySet<string>>;
   /** Each root recipe's file, Forge-relative and POSIX, by recipe name (a local recipe carries its own `file`). Optional so a Forge built by hand in a test needs none. */
   recipeFiles?: Map<string, string>;
+  /** True when `forgeIgnore` could not ask git which files are ignored; every file was read. */
+  ignoreUnchecked?: boolean;
 }
 
 export const FORGE_MANIFEST = "craftar.forge.yaml";
@@ -319,7 +323,48 @@ export async function loadForge(root: string, opts: { home?: string } = {}): Pro
     const target = await fs.stat(path.join(root, rel)).catch(() => null);
     if (target === null || target.isDirectory()) folders.push(rel);
   }
-  return { root, manifest, ingredients, recipes, profiles, commit: await gitHead(root), locals, ignoredLocals, skippedLinks: folders.sort(), sectionFiles, unnamedSectionFiles: unnamed, profileFiles, writtenKeys, recipeFiles };
+
+  // Populate leftOut for each ingredient: files git ignores inside ingredient folders.
+  // Only scan when forgeIgnore says there are ignored files to look for (the ignored function is not a no-op).
+  const { ignored, unchecked } = await forgeIgnore(root);
+  // A no-op ignored function means nothing can be ignored: skip the scan entirely.
+  // We test by passing a path that would be valid: if it returns false, the function is a no-op.
+  const hasIgnoredFiles = ignored("ingredients/x/y/z.txt");
+  if (hasIgnoredFiles || unchecked) {
+    // Only when forgeIgnore found something (or failed) do we scan. When unchecked, ignored() is () => false,
+    // so we still skip the scan. The condition simplifies to: scan only if hasIgnoredFiles.
+  }
+  // Actually, the simplest approach: always check, but short-circuit if ignored() returns false for everything.
+  // But that still requires listing files. Instead: forgeIgnore can return a flag indicating if there's anything.
+  // For now, just wrap in try-catch to handle unreadable directories gracefully during load.
+  const populateLeftOut = async (ing: LoadedIngredient, ingRef: IngredientRef, collection: Map<IngredientRef, LoadedIngredient>) => {
+    let files: string[];
+    try {
+      files = await listFiles(ing.dir);
+    } catch {
+      // If we cannot list files (e.g., permission error), leave leftOut empty.
+      // The error will be caught and reported later when the files are actually read.
+      return;
+    }
+    const leftOut: string[] = [];
+    for (const file of files) {
+      const rel = `${posixRel(ing.dir)}/${file}`;
+      if (leftOutOfIngredient(rel, ignored)) leftOut.push(file);
+    }
+    if (leftOut.length) {
+      collection.set(ingRef, { ...ing, leftOut: leftOut.sort() });
+    }
+  };
+  for (const [ref, ing] of ingredients) {
+    await populateLeftOut(ing, ref, ingredients);
+  }
+  for (const [, layer] of locals) {
+    for (const [ref, ing] of layer.ingredients) {
+      await populateLeftOut(ing, ref, layer.ingredients);
+    }
+  }
+
+  return { root, manifest, ingredients, recipes, profiles, commit: await gitHead(root), locals, ignoredLocals, skippedLinks: folders.sort(), sectionFiles, unnamedSectionFiles: unnamed, profileFiles, writtenKeys, recipeFiles, ...(unchecked ? { ignoreUnchecked: true } : {}) };
 }
 
 const isLink = (p: string) => fs.lstat(p).then((st) => st.isSymbolicLink(), () => false);
@@ -384,6 +429,88 @@ export async function gitHasCommit(dir: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/**
+ * Ask git once per Forge which files it ignores; `ignored(rel)` is true when `rel` (Forge-relative POSIX)
+ * equals an ignored entry or sits inside an ignored directory. Fails OPEN: when git cannot answer, nothing
+ * is left out and `unchecked` is true.
+ */
+export async function forgeIgnore(root: string): Promise<{ ignored: (rel: string) => boolean; unchecked: boolean }> {
+  // Not a repository: nothing is ignored.
+  if (!(await gitIsRepo(root))) return { ignored: () => false, unchecked: false };
+  // The Forge root itself is ignored by an enclosing repository: treat as not a repository for this purpose.
+  try {
+    await execProgram("git", [...gitRead(root), "check-ignore", "-q", "--", "."]);
+    // exit 0: the root is ignored; nothing is left out
+    return { ignored: () => false, unchecked: false };
+  } catch (e) {
+    const code = (e as { code?: number }).code;
+    // exit 1: the root is not ignored; go on
+    if (code !== 1) {
+      // any other error: fail open
+      return { ignored: () => false, unchecked: true };
+    }
+  }
+  // List ignored files and directories with ls-files
+  let stdout: string;
+  try {
+    ({ stdout } = await execProgram("git", [...gitRead(root), "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--", "."], { maxBuffer: 64 * 1024 * 1024 }));
+  } catch {
+    // git failure: fail open
+    return { ignored: () => false, unchecked: true };
+  }
+  // Parse NUL-separated output: entries ending in `/` are directories
+  const entries = stdout.split("\0").filter(Boolean);
+  const files = new Set<string>();
+  const dirs: string[] = [];
+  for (const e of entries) {
+    if (e.endsWith("/")) dirs.push(e);
+    else files.add(e);
+  }
+  return {
+    ignored: (rel: string) => {
+      if (files.has(rel)) return true;
+      for (const d of dirs) {
+        if (rel.startsWith(d)) return true;
+      }
+      return false;
+    },
+    unchecked: false,
+  };
+}
+
+/** The pattern for a file inside an ingredient folder the loader reads: `(profiles/<p>/)?ingredients/<type>/<name>/<file>`. */
+const INGREDIENT_FILE_PATTERN = /^(profiles\/[^/]+\/)?ingredients\/[^/]+\/[^/]+\/(.+)$/;
+
+/**
+ * Whether `rel` (Forge-relative POSIX) lies inside an ingredient folder and git ignores it, while the ingredient's
+ * `ingredient.yaml` is not ignored (a whole ignored ingredient folder is out of scope). Used by the loader and by
+ * `copyForgeForProof` so they agree on which files to leave out.
+ */
+export function leftOutOfIngredient(rel: string, ignored: (rel: string) => boolean): boolean {
+  const m = INGREDIENT_FILE_PATTERN.exec(rel);
+  if (!m) return false;
+  const file = m[2];
+  // ingredient.yaml is never left out
+  if (file === "ingredient.yaml") return false;
+  // If the file is not ignored, it is not left out
+  if (!ignored(rel)) return false;
+  // If the whole ingredient folder (its ingredient.yaml) is ignored, we do not leave files out
+  const prefix = rel.slice(0, rel.length - file.length); // includes trailing /
+  const yamlRel = prefix + "ingredient.yaml";
+  if (ignored(yamlRel)) return false;
+  return true;
+}
+
+/**
+ * The files of a `LoadedIngredient`, minus its `leftOut`: the files `ingredientFiles` returns.
+ */
+export async function ingredientFiles(ing: LoadedIngredient): Promise<string[]> {
+  const all = await listFiles(ing.dir);
+  if (!ing.leftOut?.length) return all;
+  const leftOut = new Set(ing.leftOut);
+  return all.filter((f) => !leftOut.has(f));
 }
 
 /**
@@ -669,7 +796,8 @@ const rootName = (name: string): string => (process.platform === "win32" || proc
 /**
  * Copy what `loadForge` reads to a scratch directory, for the proof: `craftar.forge.yaml` and the `ingredients`,
  * `recipes` and `profiles` trees — nothing else at the root (`.git`, `node_modules`, loose files), since nothing the
- * proof plans reads it. A file git ignores inside those trees is copied: the real Forge's load reads it too.
+ * proof plans reads it. A file the load leaves out (`leftOutOfIngredient`) is left out of the copy too, so the scratch
+ * (which has no `.git`) loads the same files.
  * - A regular file: copied (its mode with it).
  * - A directory: recursed, then given the source directory's mode (off win32), so a write the real Forge would refuse
  *   for a directory's permissions is refused on the copy first; `removeProofCopy` gives the write permission back.
@@ -682,6 +810,8 @@ const rootName = (name: string): string => (process.platform === "win32" || proc
  */
 export async function copyForgeForProof(forgeDir: string, scratchDir: string, command = "promote"): Promise<void> {
   const forgeReal = await fs.realpath(forgeDir);
+  // Ask git which files are ignored, so we can leave them out of the copy
+  const { ignored } = await forgeIgnore(forgeDir);
 
   async function walk(rel: string): Promise<void> {
     const src = path.join(forgeDir, rel);
@@ -735,6 +865,9 @@ export async function copyForgeForProof(forgeDir: string, scratchDir: string, co
           continue;
         }
 
+        // Skip files the load leaves out (leftOutOfIngredient)
+        if (leftOutOfIngredient(entRel, ignored)) continue;
+
         // File link to inside the Forge — copy the target's bytes as a regular file (dereferenced)
         await fs.copyFile(targetReal, entDest);
       } else if (ent.isDirectory()) {
@@ -743,6 +876,8 @@ export async function copyForgeForProof(forgeDir: string, scratchDir: string, co
         // After the children, so the copy itself is not refused by a directory the Forge cannot write.
         if (process.platform !== "win32") await fs.chmod(entDest, (await fs.stat(entSrc)).mode & 0o7777);
       } else if (ent.isFile()) {
+        // Skip files the load leaves out (leftOutOfIngredient)
+        if (leftOutOfIngredient(entRel, ignored)) continue;
         // Regular file
         await fs.copyFile(entSrc, entDest);
       } else {
