@@ -54,15 +54,9 @@ describe("a skill with many files the Forge's git ignores", () => {
 
 describe("a skill whose base tracks many files", () => {
   it("still leaves out the file git ignores: the tracked listing is read whole", { timeout: atLeastWin32(60_000) }, async () => {
-    // 14000 tracked files: `ls-files -z` prints over 1 MB for the skill's folders, while every Forge path stays
-    // under 100 characters, well within what git for Windows accepts without core.longpaths.
-    const dir = "lib/acme-package-acme-package";
-    const N = 14000;
-    const files: Record<string, string> = { "SKILL.md": SKILL };
-    for (let i = 0; i < N; i++) files[`${dir}/module-${String(i).padStart(5, "0")}-acme-acme-acme.js`] = "x\n";
     const s = await scenario(
       {
-        ingredients: [{ meta: { type: "skill", name: "deploy", layout: "dir" }, files }],
+        ingredients: [{ meta: { type: "skill", name: "deploy", layout: "dir" }, files: { "SKILL.md": SKILL } }],
         recipes: [recipe("base", ["skill/deploy"])],
         profiles: [profile("acme", ["base"], ["claude-code"])],
       },
@@ -73,6 +67,12 @@ describe("a skill whose base tracks many files", () => {
     git(s.forgeRoot, "init", "-q", "-b", "main");
     git(s.forgeRoot, "add", "-A");
     git(s.forgeRoot, "commit", "-qm", "init");
+    // 14000 entries in git's index only, all naming one blob: `ls-files -z` prints over 1 MB for the skill's
+    // folders while no such file is written to disk, so the case costs one git command, not 14000 files.
+    const blob = execFileSync("git", ["hash-object", "-w", "--stdin"], { cwd: s.forgeRoot, input: "x\n", encoding: "utf8" }).trim();
+    const lines: string[] = [];
+    for (let i = 0; i < 14000; i++) lines.push(`100644 ${blob}\tingredients/skills/deploy/lib/acme-package-acme-package/module-${String(i).padStart(5, "0")}-acme-acme-acme.js`);
+    execFileSync("git", ["update-index", "--index-info"], { cwd: s.forgeRoot, input: lines.join("\n") + "\n" });
     expect(git(s.forgeRoot, "ls-files", "-z", "--", "ingredients/skills/deploy").length).toBeGreaterThan(1024 * 1024);
     const r = await importClaudeCode({ workspaceRoot: s.wsRoot, forgeRoot: s.forgeRoot, profileName: "acme" });
     expect(r.warnings.join("\n")).not.toMatch(/could not ask git/);
