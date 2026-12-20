@@ -908,8 +908,7 @@ export async function plan(ws: Workspace): Promise<Plan> {
     if (!plannedRefs.has(ing.ref)) continue;
     const forgeRelDir = path.relative(ws.forge.root, ing.dir).split(path.sep).join("/");
     const paths = ing.leftOut.map((f) => cleanTerminalUnsafe(`${forgeRelDir}/${f}`));
-    const { count, list } = namedFiles(paths);
-    const verb = paths.length === 1 ? "is" : "are";
+    const { count, list, verb } = namedFiles(paths);
     warnings.push(`${ing.ref}: ${count} git ignores in the Forge ${verb} not read: ${list}`);
   }
 

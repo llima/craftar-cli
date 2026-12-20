@@ -489,6 +489,9 @@ export async function forgeIgnore(root: string): Promise<{ ignored: (rel: string
   };
 }
 
+/** Pattern for the two files never left out of a skill: ingredient.yaml and SKILL.md. */
+const DECLARED_NAMES_PATTERN = new RegExp("^(ingredient\\.yaml|SKILL\\.md)$", RE_FLAGS);
+
 /**
  * Whether `rel` (Forge-relative POSIX) lies inside a skill folder and git ignores it, while the skill's
  * `ingredient.yaml` is not ignored (a whole ignored skill folder is out of scope). Only skills have files
@@ -500,8 +503,7 @@ export function leftOutOfIngredient(rel: string, ignored: (rel: string) => boole
   if (!m) return false;
   const file = m[2];
   // ingredient.yaml and SKILL.md are never left out
-  if (CASE_FOLD ? file.toLowerCase() === "ingredient.yaml" : file === "ingredient.yaml") return false;
-  if (CASE_FOLD ? file.toLowerCase() === "skill.md" : file === "SKILL.md") return false;
+  if (DECLARED_NAMES_PATTERN.test(file)) return false;
   // If the file is not ignored, it is not left out
   if (!ignored(rel)) return false;
   // If the whole skill folder (its ingredient.yaml) is ignored, we do not leave files out
@@ -645,11 +647,12 @@ export function cleanTerminalUnsafe(text: string): string {
  * Returns `count` as "N file" or "N files" and `list` as the first three paths joined with ", "
  * plus ", and K more" if there are more than three.
  */
-export function namedFiles(paths: string[]): { count: string; list: string } {
+export function namedFiles(paths: string[]): { count: string; list: string; verb: "is" | "are" } {
   const word = paths.length === 1 ? "file" : "files";
+  const verb: "is" | "are" = paths.length === 1 ? "is" : "are";
   const shown = paths.slice(0, 3);
   const more = paths.length > 3 ? `, and ${paths.length - 3} more` : "";
-  return { count: `${paths.length} ${word}`, list: `${shown.join(", ")}${more}` };
+  return { count: `${paths.length} ${word}`, list: `${shown.join(", ")}${more}`, verb };
 }
 
 /** How one ignore rule is named in a message (spec 49 §4.2, Ruling 3): no path outside the tree, no control character. */

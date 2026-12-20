@@ -461,8 +461,7 @@ async function planImport(opts: ImportOptions, stage: ForgeStage): Promise<{ rep
         }
         if (dropped.length > 0) {
           const paths = dropped.map((f) => cleanTerminalUnsafe(`.claude/skills/${e.name}/${f}`));
-          const { count, list } = namedFiles(paths);
-          const verb = paths.length === 1 ? "is" : "are";
+          const { count, list, verb } = namedFiles(paths);
           report.warnings.push(`skill ${e.name}: ${count} the Forge's git ignores ${verb} not imported: ${list}`);
         }
       }
