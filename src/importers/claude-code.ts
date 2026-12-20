@@ -444,7 +444,8 @@ async function planImport(opts: ImportOptions, stage: ForgeStage): Promise<{ rep
           const shown = paths.slice(0, 3);
           const more = paths.length > 3 ? `, and ${paths.length - 3} more` : "";
           const word = paths.length === 1 ? "file" : "files";
-          report.warnings.push(`skill ${e.name}: ${paths.length} ${word} the Forge's git ignores is not imported: ${shown.join(", ")}${more}`);
+          const verb = paths.length === 1 ? "is" : "are";
+          report.warnings.push(`skill ${e.name}: ${paths.length} ${word} the Forge's git ignores ${verb} not imported: ${shown.join(", ")}${more}`);
         }
       }
       read(emitted.meta, emitted.files, emitted.scan, (ref) => addRef(refs.base, ref));

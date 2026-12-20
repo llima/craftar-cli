@@ -41,26 +41,17 @@ const SKILL_FOLDER_PATTERN = CASE_FOLD
   ? /^(profiles\/[^/]+\/)?ingredients\/skills(\/|$)/i
   : /^(profiles\/[^/]+\/)?ingredients\/skills(\/|$)/;
 
-/** Parent directories that could contain skill folders. */
-const SKILL_PARENTS = CASE_FOLD
-  ? ["ingredients/", "profiles/"]
-  : ["ingredients/", "profiles/"];
+/** Pattern for profile-scoped parents of skills folders: `profiles/<p>/`, `profiles/<p>/ingredients/`, `profiles/<p>/ingredients/skills/`. */
+const PROFILE_SKILLS_PARENT_PATTERN = CASE_FOLD
+  ? /^profiles\/[^/]+\/(ingredients\/(skills\/)?)?$/i
+  : /^profiles\/[^/]+\/(ingredients\/(skills\/)?)?$/;
 
 /** Whether `entry` (Forge-relative POSIX, possibly with trailing `/` for directories) lies under or is a parent of a skills folder. */
 function isSkillRelated(entry: string): boolean {
   const q = CASE_FOLD ? entry.toLowerCase() : entry;
-  // Check if it's a path under a skills folder
   if (SKILL_FOLDER_PATTERN.test(q)) return true;
-  // Check if it's a parent directory of a skills folder (ingredients/, profiles/, profiles/<p>/, profiles/<p>/ingredients/, ingredients/skills/, profiles/<p>/ingredients/skills/)
-  const parents = [
-    "ingredients/",
-    "profiles/",
-    "ingredients/skills/",
-  ];
-  for (const p of parents) if (q === p) return true;
-  // profiles/<p>/ or profiles/<p>/ingredients/ or profiles/<p>/ingredients/skills/
-  const profileMatch = /^profiles\/[^/]+\/(ingredients\/(skills\/)?)?$/;
-  if ((CASE_FOLD ? profileMatch : profileMatch).test(q)) return true;
+  if (q === "ingredients/" || q === "profiles/") return true;
+  if (PROFILE_SKILLS_PARENT_PATTERN.test(q)) return true;
   return false;
 }
 
