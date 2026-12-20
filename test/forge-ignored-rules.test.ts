@@ -102,6 +102,7 @@ describe("import decides by the Forge's ignore rules", () => {
     commit(s.root);
     const r = await importClaudeCode({ workspaceRoot: s.wsRoot, forgeRoot: s.forgeRoot, profileName: "acme" });
     expect(r.warnings.join("\n")).not.toMatch(/git ignores/);
+    expect(r.warnings.join("\n")).not.toMatch(/could not ask git/);
     expect(r.reused).not.toContain("skill/deploy"); // notes.txt is new: the workspace differs from the base, as on 1.10.1
   });
 });
