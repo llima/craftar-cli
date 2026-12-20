@@ -12,8 +12,6 @@ import path from "node:path";
 const ALLOWED = [
   "src/cli.ts",
   "src/core/catalogue.ts",
-  // loadForge (forgeIgnore's leftOut) iterates locals' ingredients to populate leftOut; it is not reading another profile's view.
-  "src/core/forge.ts",
   "src/core/init-flow.ts",
   "src/core/integrations.ts",
   // forge localize / forge share (spec 51 §5) read the root and each profile's locals by location, on purpose.

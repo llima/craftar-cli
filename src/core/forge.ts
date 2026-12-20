@@ -131,8 +131,21 @@ export async function loadForge(root: string, opts: { home?: string } = {}): Pro
   if (!(await exists(manifestPath))) throw new Error(`not a Forge: ${opts.home === undefined ? manifestPath : await shownByRealPath(manifestPath, opts.home)} not found`);
   const contain = await containRoot(root);
   const manifest = await readYaml(contain, manifestPath, ForgeManifestSchema);
+  const ignore = await forgeIgnore(root);
 
   const posixRel = (abs: string) => path.relative(root, abs).split(path.sep).join("/");
+
+  /** Returns sorted ingredient-relative paths git ignores in `dir`, or undefined when none or when forgeIgnore found nothing. */
+  const leftOutOf = async (dir: string): Promise<readonly string[] | undefined> => {
+    if (!ignore.any) return undefined;
+    const files = await listFiles(dir);
+    const out: string[] = [];
+    for (const f of files) {
+      if (leftOutOfIngredient(`${posixRel(dir)}/${f}`, ignore.ignored)) out.push(f);
+    }
+    if (!out.length) return undefined;
+    return out.sort();
+  };
 
   const skippedLinks: string[] = [];
   const skip = (abs: string) => skippedLinks.push(posixRel(abs));
@@ -155,7 +168,8 @@ export async function loadForge(root: string, opts: { home?: string } = {}): Pro
     listNearMiss(`${posixRel(dir)}/ingredient.yaml`, meta.params);
     checkTargets(`${posixRel(dir)}/ingredient.yaml`, meta.targets);
     if (ingredients.has(ref)) throw new Error(`duplicate ingredient ${ref} (${dir})`);
-    ingredients.set(ref, { ref, dir, meta, forgeRoot: contain });
+    const leftOut = await leftOutOf(dir);
+    ingredients.set(ref, { ref, dir, meta, forgeRoot: contain, ...(leftOut ? { leftOut } : {}) });
     ingredientPaths.set(ref, posixRel(dir));
   }
 
@@ -279,7 +293,8 @@ export async function loadForge(root: string, opts: { home?: string } = {}): Pro
           continue;
         }
         seenRefs.set(ref.toLowerCase(), at);
-        layer.ingredients.set(ref, { ref, dir, meta, forgeRoot: sub });
+        const leftOut = await leftOutOf(dir);
+        layer.ingredients.set(ref, { ref, dir, meta, forgeRoot: sub, ...(leftOut ? { leftOut } : {}) });
         pathsHere.set(ref, at);
       }
       const localRecRoot = path.join(folder, "recipes");
@@ -324,47 +339,7 @@ export async function loadForge(root: string, opts: { home?: string } = {}): Pro
     if (target === null || target.isDirectory()) folders.push(rel);
   }
 
-  // Populate leftOut for each ingredient: files git ignores inside ingredient folders.
-  // Only scan when forgeIgnore says there are ignored files to look for (the ignored function is not a no-op).
-  const { ignored, unchecked } = await forgeIgnore(root);
-  // A no-op ignored function means nothing can be ignored: skip the scan entirely.
-  // We test by passing a path that would be valid: if it returns false, the function is a no-op.
-  const hasIgnoredFiles = ignored("ingredients/x/y/z.txt");
-  if (hasIgnoredFiles || unchecked) {
-    // Only when forgeIgnore found something (or failed) do we scan. When unchecked, ignored() is () => false,
-    // so we still skip the scan. The condition simplifies to: scan only if hasIgnoredFiles.
-  }
-  // Actually, the simplest approach: always check, but short-circuit if ignored() returns false for everything.
-  // But that still requires listing files. Instead: forgeIgnore can return a flag indicating if there's anything.
-  // For now, just wrap in try-catch to handle unreadable directories gracefully during load.
-  const populateLeftOut = async (ing: LoadedIngredient, ingRef: IngredientRef, collection: Map<IngredientRef, LoadedIngredient>) => {
-    let files: string[];
-    try {
-      files = await listFiles(ing.dir);
-    } catch {
-      // If we cannot list files (e.g., permission error), leave leftOut empty.
-      // The error will be caught and reported later when the files are actually read.
-      return;
-    }
-    const leftOut: string[] = [];
-    for (const file of files) {
-      const rel = `${posixRel(ing.dir)}/${file}`;
-      if (leftOutOfIngredient(rel, ignored)) leftOut.push(file);
-    }
-    if (leftOut.length) {
-      collection.set(ingRef, { ...ing, leftOut: leftOut.sort() });
-    }
-  };
-  for (const [ref, ing] of ingredients) {
-    await populateLeftOut(ing, ref, ingredients);
-  }
-  for (const [, layer] of locals) {
-    for (const [ref, ing] of layer.ingredients) {
-      await populateLeftOut(ing, ref, layer.ingredients);
-    }
-  }
-
-  return { root, manifest, ingredients, recipes, profiles, commit: await gitHead(root), locals, ignoredLocals, skippedLinks: folders.sort(), sectionFiles, unnamedSectionFiles: unnamed, profileFiles, writtenKeys, recipeFiles, ...(unchecked ? { ignoreUnchecked: true } : {}) };
+  return { root, manifest, ingredients, recipes, profiles, commit: await gitHead(root), locals, ignoredLocals, skippedLinks: folders.sort(), sectionFiles, unnamedSectionFiles: unnamed, profileFiles, writtenKeys, recipeFiles, ...(ignore.unchecked ? { ignoreUnchecked: true } : {}) };
 }
 
 const isLink = (p: string) => fs.lstat(p).then((st) => st.isSymbolicLink(), () => false);
@@ -434,22 +409,22 @@ export async function gitHasCommit(dir: string): Promise<boolean> {
 /**
  * Ask git once per Forge which files it ignores; `ignored(rel)` is true when `rel` (Forge-relative POSIX)
  * equals an ignored entry or sits inside an ignored directory. Fails OPEN: when git cannot answer, nothing
- * is left out and `unchecked` is true.
+ * is left out and `unchecked` is true. `any` is true only when the `ls-files` listing returned at least one entry.
  */
-export async function forgeIgnore(root: string): Promise<{ ignored: (rel: string) => boolean; unchecked: boolean }> {
+export async function forgeIgnore(root: string): Promise<{ ignored: (rel: string) => boolean; unchecked: boolean; any: boolean }> {
   // Not a repository: nothing is ignored.
-  if (!(await gitIsRepo(root))) return { ignored: () => false, unchecked: false };
+  if (!(await gitIsRepo(root))) return { ignored: () => false, unchecked: false, any: false };
   // The Forge root itself is ignored by an enclosing repository: treat as not a repository for this purpose.
   try {
     await execProgram("git", [...gitRead(root), "check-ignore", "-q", "--", "."]);
     // exit 0: the root is ignored; nothing is left out
-    return { ignored: () => false, unchecked: false };
+    return { ignored: () => false, unchecked: false, any: false };
   } catch (e) {
     const code = (e as { code?: number }).code;
     // exit 1: the root is not ignored; go on
     if (code !== 1) {
       // any other error: fail open
-      return { ignored: () => false, unchecked: true };
+      return { ignored: () => false, unchecked: true, any: false };
     }
   }
   // List ignored files and directories with ls-files
@@ -458,7 +433,7 @@ export async function forgeIgnore(root: string): Promise<{ ignored: (rel: string
     ({ stdout } = await execProgram("git", [...gitRead(root), "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--", "."], { maxBuffer: 64 * 1024 * 1024 }));
   } catch {
     // git failure: fail open
-    return { ignored: () => false, unchecked: true };
+    return { ignored: () => false, unchecked: true, any: false };
   }
   // Parse NUL-separated output: entries ending in `/` are directories
   const entries = stdout.split("\0").filter(Boolean);
@@ -477,6 +452,7 @@ export async function forgeIgnore(root: string): Promise<{ ignored: (rel: string
       return false;
     },
     unchecked: false,
+    any: entries.length > 0,
   };
 }
 
