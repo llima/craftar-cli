@@ -440,16 +440,6 @@ export async function gitHasCommit(dir: string): Promise<boolean> {
  * under a skills folder or a parent directory of one. `active` is true only when the Forge is a repository,
  * its root is not ignored, and git answered (not `unchecked`).
  *
- * The loader needs every ignored file under the skills at once; import asks per path through `ignoredPaths`
- * because the file it decides about may not exist in the Forge.
- */
-/**
- * Ask git once per Forge which files it ignores; `ignored(rel)` is true when `rel` (Forge-relative POSIX)
- * equals an ignored entry or sits inside an ignored directory. Fails OPEN: when git cannot answer, nothing
- * is left out and `unchecked` is true. `any` is true only when the `ls-files` listing returned at least one entry
- * under a skills folder or a parent directory of one. `active` is true only when the Forge is a repository,
- * its root is not ignored, and git answered (not `unchecked`).
- *
  * When `root` does not exist, the check runs at `base` (the nearest existing ancestor), and `prefix` holds the
  * relative path from `base` to `root` with a trailing `/`. A caller that asks about a path `p` under `root`
  * passes `prefix + p` to git and maps the answer back to `p`. When `root` exists, `base === root` and `prefix`
@@ -768,6 +758,21 @@ export async function ignoredPaths(root: string, paths: string[], opts: { knownR
     for (const p of spelled.get(r.query) ?? []) ignored.push({ path: p, rule: shownRule(r.source, r.line, r.pattern, commonDir) });
   }
   return { ignored, unchecked: run.code !== 0 && run.code !== 1 };
+}
+
+/**
+ * Every file git tracks under `folders` (root-relative POSIX paths), as root-relative POSIX paths.
+ * Fails open, unlike `gitTracked`, which answers for one path and fails closed.
+ */
+export async function trackedPaths(root: string, folders: string[]): Promise<{ tracked: Set<string>; unchecked: boolean }> {
+  if (folders.length === 0) return { tracked: new Set(), unchecked: false };
+  try {
+    const { stdout } = await execProgram("git", [...gitRead(root), "--literal-pathspecs", "ls-files", "-z", "--", ...folders]);
+    const paths = stdout.split("\0").filter(Boolean);
+    return { tracked: new Set(paths), unchecked: false };
+  } catch {
+    return { tracked: new Set(), unchecked: true };
+  }
 }
 
 export interface UnheldPath {

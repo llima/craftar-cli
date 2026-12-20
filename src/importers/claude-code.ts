@@ -9,7 +9,7 @@ import { readWorkspaceConfig } from "../core/sync.js";
 import { containRoot, escapeDestinationLine, escapeFileLine, escapeOf, escapeSourceLine, escapingPaths, readForgeFile, readForgeText, type ContainRoot, type Escape, type EscapingPath } from "../core/contain.js";
 import YAML from "yaml";
 import { parseFrontmatter } from "../core/frontmatter.js";
-import { copyForgeForProof, removeProofCopy, scratchWriteRefusal, exists, gitUnheld, listFiles, loadForge, parseYaml, typeFolder, unheldMessage, FORGE_MANIFEST, readIngredientText, forgeIgnore, leftOutOfIngredient, cleanTerminalUnsafe, ignoredPaths, namedFiles, gitRead, type Forge } from "../core/forge.js";
+import { copyForgeForProof, removeProofCopy, scratchWriteRefusal, exists, gitUnheld, listFiles, loadForge, parseYaml, typeFolder, unheldMessage, FORGE_MANIFEST, readIngredientText, forgeIgnore, leftOutOfIngredient, cleanTerminalUnsafe, ignoredPaths, namedFiles, gitRead, trackedPaths, type Forge } from "../core/forge.js";
 import { writeForgeFile } from "../core/forge-write.js";
 import { execProgram } from "../core/proc.js";
 import { manifestWithSections } from "../core/manifest-edit.js";
@@ -429,23 +429,22 @@ async function planImport(opts: ImportOptions, stage: ForgeStage): Promise<{ rep
         // Build all candidate paths for this skill's files plus their ingredient.yaml paths
         const allCandidates: string[] = [];
         const fileToCandidate = new Map<string, string[]>();
+        // The three candidate folders for this skill (once per skill, not once per file)
+        const candidateFolders = [
+          `ingredients/skills/${e.name}`,
+          `ingredients/skills/${e.name}--${opts.profileName}`,
+          `profiles/${opts.profileName}/ingredients/skills/${e.name}`,
+        ];
+        // Also add the ingredient.yaml paths once per skill
+        const yamlCandidates = candidateFolders.map((f) => `${f}/ingredient.yaml`);
+        allCandidates.push(...yamlCandidates);
         for (const f of Object.keys(emitted.files)) {
-          const candidates = [
-            `ingredients/skills/${e.name}/${f}`,
-            `ingredients/skills/${e.name}--${opts.profileName}/${f}`,
-            `profiles/${opts.profileName}/ingredients/skills/${e.name}/${f}`,
-          ];
-          // Also add the ingredient.yaml paths for each folder
-          const yamlCandidates = [
-            `ingredients/skills/${e.name}/ingredient.yaml`,
-            `ingredients/skills/${e.name}--${opts.profileName}/ingredient.yaml`,
-            `profiles/${opts.profileName}/ingredients/skills/${e.name}/ingredient.yaml`,
-          ];
-          allCandidates.push(...candidates, ...yamlCandidates);
+          const candidates = candidateFolders.map((folder) => `${folder}/${f}`);
+          allCandidates.push(...candidates);
           fileToCandidate.set(f, candidates);
         }
-        // One git call per skill
-        const { ignored: ignoredSet, tracked: trackedSet, unchecked } = await stage.ignoredByRules(allCandidates);
+        // One git call per skill: ignoredPaths for the candidates, trackedPaths for the folders
+        const { ignored: ignoredSet, tracked: trackedSet, unchecked } = await stage.ignoredByRules(allCandidates, candidateFolders);
         if (unchecked) anyIgnoreUnchecked = true;
         const dropped: string[] = [];
         for (const f of Object.keys(emitted.files)) {
@@ -1015,12 +1014,12 @@ export class ForgeStage {
 
   /**
    * Ask the Forge's git ignore rules whether any of `paths` (Forge-relative POSIX) would be ignored,
-   * and which of them git tracks.
+   * and which files git tracks under `folders` (Forge-relative POSIX paths to the skill folders).
    * - When `forgeIgnoreOnce()` is not active: `ignored` and `tracked` are empty, and `unchecked` is what `forgeIgnoreOnce()` returned.
-   * - Otherwise: `ignored` comes from `ignoredPaths`. `tracked` is the set of paths git tracks (from `git ls-files`).
+   * - Otherwise: `ignored` comes from `ignoredPaths`. `tracked` is the set of paths git tracks under those folders (from `trackedPaths`).
    *   `unchecked` is true when `ignoredPaths` says unchecked or the ls-files call throws; in that case `ignored` is empty.
    */
-  async ignoredByRules(paths: string[]): Promise<{ ignored: Set<string>; tracked: Set<string>; unchecked: boolean }> {
+  async ignoredByRules(paths: string[], folders: string[]): Promise<{ ignored: Set<string>; tracked: Set<string>; unchecked: boolean }> {
     if (paths.length === 0) return { ignored: new Set(), tracked: new Set(), unchecked: false };
     const once = await this.forgeIgnoreOnce();
     if (!once.active) return { ignored: new Set(), tracked: new Set(), unchecked: once.unchecked };
@@ -1033,19 +1032,14 @@ export class ForgeStage {
     const ignoredSet = new Set(
       ignored.map((x) => (prefix && x.path.startsWith(prefix) ? x.path.slice(prefix.length) : x.path)),
     );
-    // Ask git which of `paths` it tracks (at base with prefix).
-    let tracked: Set<string>;
-    try {
-      const { stdout } = await execProgram("git", [...gitRead(base), "--literal-pathspecs", "ls-files", "-z", "--", ...queryPaths]);
-      // Map answers back: strip prefix from each tracked path.
-      const raw = stdout.split("\0").filter(Boolean);
-      tracked = new Set(
-        raw.map((p) => (prefix && p.startsWith(prefix) ? p.slice(prefix.length) : p)),
-      );
-    } catch {
-      // ls-files failed: fail open with unchecked
-      return { ignored: new Set(), tracked: new Set(), unchecked: true };
-    }
+    // Ask git which files it tracks under the candidate folders (at base with prefix).
+    const queryFolders = prefix ? folders.map((f) => prefix + f) : folders;
+    const { tracked: trackedRaw, unchecked: trackedUnchecked } = await trackedPaths(base, queryFolders);
+    if (trackedUnchecked) return { ignored: new Set(), tracked: new Set(), unchecked: true };
+    // Map answers back: strip prefix from each tracked path.
+    const tracked = new Set(
+      [...trackedRaw].map((p) => (prefix && p.startsWith(prefix) ? p.slice(prefix.length) : p)),
+    );
     return { ignored: ignoredSet, tracked, unchecked: false };
   }
 
