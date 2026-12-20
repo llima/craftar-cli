@@ -918,7 +918,7 @@ async function planImport(opts: ImportOptions, stage: ForgeStage): Promise<{ rep
 
   /* ---- recipes ---- */
   const recipesDir = path.join(forge, "recipes");
-  const isVariant = (ref: string) => ref.endsWith(`--${opts.profileName}`) || report.variants.some((v) => v.name === ref);
+  const isVariant = (ref: string) => report.variants.some((v) => v.name === ref);
   const recipeOpts: RecipeOptions = { stage, dir: recipesDir, profile: opts.profileName, forge: ctx.forge, report, currentRules: currentRuleOrder(ctx.forge, opts.profileName), agentsMdOnly: primary?.agentsMdOnly ?? new Set(), runLocals: new Set(runLocals) };
 
   // Spec 51 §4.5: the importing profile's own recipes, at schema 8 and above.
@@ -1718,15 +1718,6 @@ async function writeIngredient(
         report.variants.push({ name: `${meta.type}/${name}`, reason: `unchanged ${meta.type}/${as} variant holding {{${RULES_INDEX_KEY}}}` });
         // F9: a kept variant pins every key it cites, under every target (decide()'s citedAll).
         pin(run.ctx, [...citedKeys(expandedTexts(v, S))], map);
-        return `${meta.type}/${name}`;
-      }
-    }
-    // Check if an existing dir-layout skill variant matches the workspace: if so, reuse it instead of overwriting.
-    // This handles the case where a filtered source (ignored files removed) matches an existing variant exactly.
-    if (meta.type === "skill" && meta.layout === "dir" && (await stage.exists(path.join(variantDir, "ingredient.yaml")))) {
-      const variantFingerprint = await fingerprintDir(variantDir, stage.reader(), comparedMeta);
-      if (variantFingerprint === fingerprint) {
-        report.reused.push(`${meta.type}/${name}`);
         return `${meta.type}/${name}`;
       }
     }
