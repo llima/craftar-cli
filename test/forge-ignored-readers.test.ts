@@ -1,6 +1,6 @@
 /**
- * The review round of agent 33's fix: every Forge-side reader of a skill's files sees the same list, a file the
- * ingredient names is always read, and a file written before it was ignored becomes an orphan. Real `git`, temp dirs.
+ * Every Forge-side reader of a skill's files sees the same list: a file the ingredient names is
+ * always read, and a file written before it was ignored becomes an orphan. Real `git`, temp dirs.
  */
 import { execFileSync } from "node:child_process";
 import { promises as fs } from "node:fs";
@@ -59,7 +59,7 @@ describe("every reader of a skill's files sees the same list", () => {
     const r =await importClaudeCode({ workspaceRoot: s.wsRoot, forgeRoot: s.forgeRoot, profileName: "acme" });
     expect(r.reused).toContain("skill/deploy");
     expect(r.variants).toEqual([]);
-    expect(git(s.forgeRoot, "status", "--porcelain")).toBe("");
+    expect(git(s.forgeRoot, "status", "--porcelain", "--ignored", "--untracked-files=all")).toBe("!! ingredients/skills/deploy/__pycache__/x.pyc\n");
   });
 
   it("forge variants: a base and a variant that differ only in an ignored file are identical", async () => {

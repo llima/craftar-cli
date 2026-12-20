@@ -1,8 +1,8 @@
 /**
- * A local Forge's files git ignores are not read (agent 33, option A ruled by the user on 2026-12-20): a file inside an
- * ingredient folder that the Forge's git ignores is left out of every render and comparison, and said once per ingredient.
- * Untracked files that git does not ignore are still read; a Forge that is no repository, or whose root git ignores whole,
- * is read as before; a git error is said and changes nothing. The real `git` runs here, in temporary directories.
+ * A local Forge's files git ignores are not read: a file inside an ingredient folder that the
+ * Forge's git ignores is left out of every render and comparison, and said once per ingredient.
+ * Untracked files that git does not ignore are still read; a Forge that is no repository, or whose
+ * root git ignores whole, is read as before; a git error is said and changes nothing. Real `git`, temp dirs.
  */
 import { execFileSync } from "node:child_process";
 import { promises as fs } from "node:fs";

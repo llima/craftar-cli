@@ -1,6 +1,6 @@
 /**
- * Review round 2 of agent 33's fix, the two remaining readers: unify's `cites` (param-writes) and `forge promote`.
- * Real `git`, temp dirs.
+ * Unify's cites (param-writes) and forge promote: both readers handle files git ignores in
+ * a skill folder correctly. Real `git`, temp dirs.
  */
 import { execFileSync } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";

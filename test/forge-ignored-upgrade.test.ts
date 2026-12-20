@@ -1,6 +1,6 @@
 /**
- * Review round 2 of agent 33's fix: the upgrade from a workspace synced by 1.10.1, a profile-local skill, unify's
- * comparison, and the warning said only for a skill whose folder a target writes. Real `git`, temp dirs.
+ * The upgrade from a workspace synced by 1.10.1: a profile-local skill, unify's comparison,
+ * and the warning said only for a skill whose folder a target writes. Real `git`, temp dirs.
  */
 import { execFileSync } from "node:child_process";
 import { promises as fs } from "node:fs";
@@ -46,7 +46,7 @@ describe("the upgrade from a workspace synced by 1.10.1", () => {
     const r = await importClaudeCode({ workspaceRoot: s.wsRoot, forgeRoot: s.forgeRoot, profileName: "acme" });
     expect(r.reused).toContain("skill/deploy");
     expect(r.variants).toEqual([]);
-    expect(git(s.forgeRoot, "status", "--porcelain")).toBe("");
+    expect(git(s.forgeRoot, "status", "--porcelain", "--ignored", "--untracked-files=all")).toBe("!! ingredients/skills/deploy/__pycache__/x.pyc\n");
     expect(r.warnings.filter((w) => w.includes("__pycache__/x.pyc") && /git ignores/.test(w))).toHaveLength(1);
   });
 });
