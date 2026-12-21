@@ -511,10 +511,10 @@ const GROWTH_BUDGET_MS = 5_000;
 /**
  * Linearity by growth, not by wall clock. Up to five pairs run, each a sample at n then one at SPAN * n, and the smallest of
  * the pairs' ratios is compared: one slowdown of the machine has at most two edges, so it distorts at most two pairs and a
- * clean pair remains. One full pair always runs, and no new pair starts once GROWTH_BUDGET_MS is spent. Residuals: a
- * slowdown so heavy that the budget stops the measure after one or two pairs can still fail a linear scan, and a burst can
- * let a quadratic regression pass one run (the next run fails it). A run under 1 ms counts as 1 ms, so a fast linear scan
- * always passes.
+ * clean pair remains. One full pair always runs, and no new pair starts once GROWTH_BUDGET_MS is spent. Residuals, seen on a
+ * simulated clock: only a slowdown so heavy (50x and more) that the budget stops the measure after one or two pairs failed a
+ * linear scan, and a burst of 5x and more let a quadratic regression pass one run (the next run fails it). A run under 1 ms
+ * counts as 1 ms, so a fast linear scan always passes.
  */
 function growth(make: (n: number) => string, n: number, opts: { citedRoots?: string[] } = {}): number {
   const small = make(n);
@@ -540,8 +540,8 @@ describe("R2-B1 — shortcut link branch stays linear", () => {
   it("nested brackets grow linearly", () => {
     // n opening brackets followed by n closing brackets - must not be O(n²)
     const mk = (n: number) => "[".repeat(n) + "]".repeat(n);
-    // Its pre-fix code (the parent of 3e21b5d) does not finish one sample at this size: that regression fails by the test's
-    // time limit, not by the ratio.
+    // Its pre-fix code (the parent of 3e21b5d) takes minutes for one pair at this size: the scan is synchronous, so the test's
+    // time limit cannot cut it, and the run fails by the ratio once that first pair ends.
     const ratio = growth(mk, NESTED);
     expect(ratio).toBeLessThan(GROWTH_LIMIT);
   });
