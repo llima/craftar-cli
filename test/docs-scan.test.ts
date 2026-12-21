@@ -495,35 +495,55 @@ describe("R2-B3 — blankCode matches origin/main exactly", () => {
 // Constants for timing tests with cited paths
 const CITED = { citedRoots: ["docs"] };
 const DEF = "\n\n[x]: y\n"; // A definition to trigger pendingBrackets resolution
-/** The small size of the nested-bracket growth tests (the larger run is 4x). */
+/** The small size of the nested-bracket growth tests (the larger run is SPAN times it). */
 const NESTED = 50_000;
+/** R2-B2's small size: its pre-fix code takes seconds per large sample, so it runs smaller. */
+const UNCLOSED_A = 5_000;
+/** R4-B1's small size, smaller for the same reason. */
+const TILDE_LINE = 4_000;
+/** The growth span: linear work grows about 16x, quadratic about 256x. */
+const SPAN = 16;
+/** The geometric middle of 16 and 256, so CI noise on a linear scan and a quadratic regression both stay far from it. */
+const GROWTH_LIMIT = 64;
+/** Once one full pair has run, no new pair starts past this budget: a regression is judged on its first pair. */
+const GROWTH_BUDGET_MS = 5_000;
 
 /**
- * Linearity by growth, not by wall clock: the best of five runs at n and at 4n, after a warm-up.
- * Linear work grows about 4x, quadratic about 16x; a run under 1 ms counts as 1 ms, so a fast linear scan always passes.
+ * Linearity by growth, not by wall clock. Up to five pairs run, each a sample at n then one at SPAN * n, and the smallest of
+ * the pairs' ratios is compared: one slowdown of the machine has at most two edges, so it distorts at most two pairs and a
+ * clean pair remains. One full pair always runs, and no new pair starts once GROWTH_BUDGET_MS is spent. Residuals, seen on a
+ * simulated clock: only a slowdown so heavy (50x and more) that the budget stops the measure after one or two pairs failed a
+ * linear scan, and a burst of 5x and more let a quadratic regression pass one run (the next run fails it). A run under 1 ms
+ * counts as 1 ms, so a fast linear scan always passes.
  */
 function growth(make: (n: number) => string, n: number, opts: { citedRoots?: string[] } = {}): number {
-  const best = (k: number) => {
-    const input = make(k);
-    let b = Infinity;
-    for (let r = 0; r < 5; r++) {
-      const t = performance.now();
-      scanMarkdown(input, opts);
-      b = Math.min(b, performance.now() - t);
-    }
-    return Math.max(b, 1);
+  const small = make(n);
+  const large = make(SPAN * n);
+  const time = (input: string) => {
+    const t = performance.now();
+    scanMarkdown(input, opts);
+    return performance.now() - t;
   };
-  best(n);
-  return best(4 * n) / best(n);
+  time(small);
+  const start = performance.now();
+  let ratio = Infinity;
+  for (let r = 0; r < 5; r++) {
+    if (r > 0 && performance.now() - start > GROWTH_BUDGET_MS) break;
+    const a = time(small);
+    const b = time(large);
+    ratio = Math.min(ratio, Math.max(b, 1) / Math.max(a, 1));
+  }
+  return ratio;
 }
 
 describe("R2-B1 — shortcut link branch stays linear", () => {
   it("nested brackets grow linearly", () => {
     // n opening brackets followed by n closing brackets - must not be O(n²)
     const mk = (n: number) => "[".repeat(n) + "]".repeat(n);
+    // Its pre-fix code (the parent of 3e21b5d) takes minutes for one pair at this size: the scan is synchronous, so the test's
+    // time limit cannot cut it, and the run fails by the ratio once that first pair ends.
     const ratio = growth(mk, NESTED);
-    // Linear: ratio ≈ 4; quadratic: ratio ≈ 16. Threshold 8 catches regression.
-    expect(ratio).toBeLessThan(8);
+    expect(ratio).toBeLessThan(GROWTH_LIMIT);
   });
 });
 
@@ -531,9 +551,8 @@ describe("R2-B2 — <a> close matching stays linear", () => {
   it("unclosed <a> tags grow linearly", () => {
     // unclosed <a> tags - must not be O(n²)
     const mk = (n: number) => "<a>".repeat(n);
-    const ratio = growth(mk, 20_000);
-    // Linear: ratio ≈ 4; quadratic: ratio ≈ 16. Threshold 8 catches regression.
-    expect(ratio).toBeLessThan(8);
+    const ratio = growth(mk, UNCLOSED_A);
+    expect(ratio).toBeLessThan(GROWTH_LIMIT);
   });
 
   it("correctly finds </a> after each <a href>", () => {
@@ -553,13 +572,13 @@ describe("R3-B1 — the cited mask stays linear over nested link ranges", () => 
   for (const [name, mk] of forms) {
     it(`${name} nested, cited on, with definitions: grows linearly`, () => {
       const ratio = growth(mk, NESTED, CITED);
-      expect(ratio).toBeLessThan(8);
+      expect(ratio).toBeLessThan(GROWTH_LIMIT);
     });
   }
   it("the R2-B1 nested brackets with cited on and a definition", () => {
     const mk = (n: number) => "[".repeat(n) + "]".repeat(n) + DEF;
     const ratio = growth(mk, NESTED, CITED);
-    expect(ratio).toBeLessThan(8);
+    expect(ratio).toBeLessThan(GROWTH_LIMIT);
   });
 });
 
@@ -598,8 +617,8 @@ describe("R4-B1 — the definition gather's fence test stays linear", () => {
       // At HEAD both sizes run under 1 ms (ratio 1): the test guards against a quadratic regression, not the cost itself.
       const mk = (n: number) => "~".repeat(n) + "`\n";
       const opts = cited ? CITED : {};
-      const ratio = growth(mk, 16_000, opts);
-      expect(ratio).toBeLessThan(8);
+      const ratio = growth(mk, TILDE_LINE, opts);
+      expect(ratio).toBeLessThan(GROWTH_LIMIT);
     });
   }
 });
