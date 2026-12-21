@@ -509,10 +509,12 @@ const GROWTH_LIMIT = 64;
 const GROWTH_BUDGET_MS = 5_000;
 
 /**
- * Linearity by growth, not by wall clock. Samples at n and at SPAN * n alternate (n, large, n, large...), so a slowdown of the
- * machine that starts or ends mid-measure hits both sizes and cancels in the ratio; the best of up to five of each is compared.
- * One full pair always runs, and no new pair starts once GROWTH_BUDGET_MS is spent. A run under 1 ms counts as 1 ms, so a
- * fast linear scan always passes.
+ * Linearity by growth, not by wall clock. Up to five pairs run, each a sample at n then one at SPAN * n, and the smallest of
+ * the pairs' ratios is compared: one slowdown of the machine has at most two edges, so it distorts at most two pairs and a
+ * clean pair remains. One full pair always runs, and no new pair starts once GROWTH_BUDGET_MS is spent. Residuals: a
+ * slowdown so heavy that the budget stops the measure after one or two pairs can still fail a linear scan, and a burst can
+ * let a quadratic regression pass one run (the next run fails it). A run under 1 ms counts as 1 ms, so a fast linear scan
+ * always passes.
  */
 function growth(make: (n: number) => string, n: number, opts: { citedRoots?: string[] } = {}): number {
   const small = make(n);
@@ -524,14 +526,14 @@ function growth(make: (n: number) => string, n: number, opts: { citedRoots?: str
   };
   time(small);
   const start = performance.now();
-  let bestSmall = Infinity;
-  let bestLarge = Infinity;
+  let ratio = Infinity;
   for (let r = 0; r < 5; r++) {
     if (r > 0 && performance.now() - start > GROWTH_BUDGET_MS) break;
-    bestSmall = Math.min(bestSmall, time(small));
-    bestLarge = Math.min(bestLarge, time(large));
+    const a = time(small);
+    const b = time(large);
+    ratio = Math.min(ratio, Math.max(b, 1) / Math.max(a, 1));
   }
-  return Math.max(bestLarge, 1) / Math.max(bestSmall, 1);
+  return ratio;
 }
 
 describe("R2-B1 — shortcut link branch stays linear", () => {
