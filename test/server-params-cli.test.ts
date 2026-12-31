@@ -7,6 +7,7 @@ import { runCli } from "./helpers/cli.js";
 import { profile, recipe, rule, tmpDir, type ForgeSpec, type WorkspaceSpec } from "./helpers/forge.js";
 import { forgeAt, mcp } from "./helpers/integrations.js";
 import { atLeastWin32 } from "./helpers/timeouts.js";
+import { ALL_DOCS } from "./helpers/docs.js";
 
 // Spec 34 §9 — the credential refusal on every surface a plan error reaches, without the value; and the
 // commands that read the Forge as written print at schema 4 what they print at 3.
@@ -188,10 +189,10 @@ describe("read-only commands print at schema 4 what they print at 3", () => {
   });
 });
 
-describe("README", () => {
-  it("the README names the gate, the refusal and the kinds the code uses", async () => {
-    const readme = await fs.readFile(path.resolve(__dirname, "../README.md"), "utf8");
-    for (const s of ["schema: 4", "url-credentials", "high-entropy-value", "not declared in the ingredient's params — left verbatim", "craftar.local.yaml"]) expect(readme, s).toContain(s);
-    expect(readme).not.toMatch(/expands? `?\$\{NAME\}`? in (url|headers|args)/i);
+describe("docs/forge-layout.md", () => {
+  it("it names the gate, the refusal and the kinds the code uses", async () => {
+    const page = await fs.readFile(path.resolve(__dirname, "../docs/forge-layout.md"), "utf8");
+    for (const s of ["schema: 4", "url-credentials", "high-entropy-value", "not declared in the ingredient's params — left verbatim", "craftar.local.yaml"]) expect(page, s).toContain(s);
+    expect(ALL_DOCS).not.toMatch(/expands? `?\$\{NAME\}`? in (url|headers|args)/i);
   });
 });

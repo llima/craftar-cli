@@ -7,6 +7,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import YAML from "yaml";
 import { makeForge, makeWorkspace, profile, recipe, rule } from "./helpers/forge.js";
 import { removeWithRetry } from "./helpers/fs.js";
+import { ALL_DOCS } from "./helpers/docs.js";
 
 // Spec 46 §10. No test here reaches a registry, a real runner or a remote host: the program runs against a stub
 // craftar.js, or against this checkout's dist/ and a path Forge. Each safety property is also run on a copy of the
@@ -596,9 +597,10 @@ describe.skipIf(!BUILT)("a real round on a path Forge, through dist/ (spec 46 §
   });
 });
 
-describe("the README (spec 46 §9)", () => {
-  const README = read("README.md");
-  const lines = README.split(/\r?\n/);
+describe("docs/ (spec 46 §9)", () => {
+  const PAGE = read("docs/remote-forge-and-ci.md");
+  const lines = PAGE.split(/\r?\n/);
+  const roadmap = read("docs/development.md").split(/\r?\n/);
   const section = (): string => {
     const start = lines.indexOf("## In CI");
     const end = lines.findIndex((l, i) => i > start && l.startsWith("## "));
@@ -609,8 +611,8 @@ describe("the README (spec 46 §9)", () => {
     expect(lines.filter((l) => l === "## In CI")).toHaveLength(1);
     const h2 = lines.filter((l) => l.startsWith("## "));
     expect(h2[h2.indexOf("## Remote Forge") + 1]).toBe("## In CI");
-    expect(README).toContain("In CI, see [*In CI*](#in-ci)");
-    expect(README).not.toContain("In CI, configure git");
+    expect(PAGE).toContain("In CI, see [*In CI*](#in-ci)");
+    expect(ALL_DOCS).not.toContain("In CI, configure git");
   });
 
   it("it holds both consumers, the token's form, what a check cannot prove, the pin rule and the plain steps", () => {
@@ -636,10 +638,10 @@ describe("the README (spec 46 §9)", () => {
   });
 
   it("the roadmap: Phase 1 lists the wrappers, Later loses them and keeps the rest", () => {
-    const phase1 = lines.find((l) => l.startsWith("Phase 1"))!;
+    const phase1 = roadmap.find((l) => l.startsWith("Phase 1"))!;
     // Since 0.50.1 Phase 1's list goes on past the wrappers, with 0.49.0's and 0.50.0's items (test/roadmap-readme.test.ts).
     expect(phase1).toContain("; the CI wrappers (`ci/github/action.yml`, `ci/azure/check.yml`: `sync --check` as a pull request's gate); ");
-    const later = lines.find((l) => l.startsWith("Later:"))!;
+    const later = roadmap.find((l) => l.startsWith("Later:"))!;
     expect(later).not.toContain("sync --check");
     expect(later).not.toContain("GitHub Action");
     expect(later).not.toContain("Azure");
