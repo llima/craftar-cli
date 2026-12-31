@@ -7,6 +7,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import YAML from "yaml";
 import { makeForge, makeWorkspace, profile, recipe, rule } from "./helpers/forge.js";
 import { removeWithRetry } from "./helpers/fs.js";
+import { ALL_DOCS } from "./helpers/docs.js";
 
 // Spec 46 §10. No test here reaches a registry, a real runner or a remote host: the program runs against a stub
 // craftar.js, or against this checkout's dist/ and a path Forge. Each safety property is also run on a copy of the
@@ -611,7 +612,7 @@ describe("docs/ (spec 46 §9)", () => {
     const h2 = lines.filter((l) => l.startsWith("## "));
     expect(h2[h2.indexOf("## Remote Forge") + 1]).toBe("## In CI");
     expect(PAGE).toContain("In CI, see [*In CI*](#in-ci)");
-    expect(PAGE).not.toContain("In CI, configure git");
+    expect(ALL_DOCS).not.toContain("In CI, configure git");
   });
 
   it("it holds both consumers, the token's form, what a check cannot prove, the pin rule and the plain steps", () => {

@@ -1,14 +1,11 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { ALL_DOCS, countIn as count, docsPage as page } from "./helpers/docs.js";
 
 // Spec 36 §9: the docs say what `craftar ui` is — one row, loopback, the run token — and no longer lists it as unbuilt.
 
-const page = (name: string): string => readFileSync(path.resolve(__dirname, "../docs", name), "utf8").replace(/\r\n/g, "\n");
 const COMMANDS = page("commands.md");
 const ROADMAP = page("development.md");
 const UPGRADING = page("upgrading.md");
-const count = (text: string, needle: string): number => text.split(needle).length - 1;
 
 describe("docs/ — craftar ui", () => {
   it("one Commands row; loopback and the run token said once", () => {
@@ -22,8 +19,8 @@ describe("docs/ — craftar ui", () => {
 
   it("no longer listed as not built, nor under Later", () => {
     // Since spec 37 no line says what is not built; whatever line says it again must not name craftar ui.
-    for (const l of ROADMAP.split("\n").filter((x) => x.includes("is not built yet."))) expect(l.slice(l.lastIndexOf("Everything else"))).not.toContain("craftar ui");
-    const later = ROADMAP.split("\n").filter((l) => l.startsWith("Later:"));
+    for (const l of ALL_DOCS.split("\n").filter((x) => x.includes("is not built yet."))) expect(l.slice(l.lastIndexOf("Everything else"))).not.toContain("craftar ui");
+    const later = ALL_DOCS.split("\n").filter((l) => l.startsWith("Later:"));
     expect(later).toHaveLength(1);
     expect(later[0]).not.toContain("craftar ui");
   });
@@ -38,15 +35,15 @@ describe("docs/ — init --clone and craftar repos", () => {
     expect(count(page("forge-layout.md"), "**Repositories.** A profile's `repos`")).toBe(1);
     // Since 0.50.1 Phase 1's list goes on past the CI wrappers (test/roadmap-readme.test.ts).
     expect(count(ROADMAP, "; cloning a profile's repositories (`init --clone`, `craftar repos`); a new profile from `craftar init` (`--new-profile`, `--like`); writing tools for `craftar mcp` (`--allow-writes`: `sync`, `add_recipe`, `remove_recipe`, behind a consent typed per workspace); writing actions in `craftar ui` (`--allow-writes`: Sync and Discard edit, confirmed in the page); the Claude Code plugin of `craftar mcp` (`plugins/craftar/`: a `/craftar` skill and the reading tools); the CI wrappers (`ci/github/action.yml`, `ci/azure/check.yml`: `sync --check` as a pull request's gate); ")).toBe(1);
-    expect(count(ROADMAP, "Next: cloning")).toBe(0);
-    expect(count(ROADMAP, "Everything else in the spec (cloning a profile's repositories at init) is not built yet.")).toBe(0);
+    expect(count(ALL_DOCS, "Next: cloning")).toBe(0);
+    expect(count(ALL_DOCS, "Everything else in the spec (cloning a profile's repositories at init) is not built yet.")).toBe(0);
   });
 });
 
 // Spec 45 §9: the plugin is shipped, so of the plugin packaging Later keeps only the Agent Plugin.
 describe("docs/ — the Claude Code plugin", () => {
   it("Later names the Agent Plugin alone, and the install commands appear once", () => {
-    const later = ROADMAP.split("\n").filter((l) => l.startsWith("Later:"));
+    const later = ALL_DOCS.split("\n").filter((l) => l.startsWith("Later:"));
     expect(later).toHaveLength(1);
     expect(later[0]).toContain("the Agent Plugin packaging of `craftar mcp`");
     expect(later[0]).not.toContain("Claude Code");

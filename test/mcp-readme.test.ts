@@ -1,15 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { runCli } from "./helpers/cli.js";
+import { ALL_DOCS, countIn as count, docsPage as page } from "./helpers/docs.js";
 
 // Spec 35 §9 and Ruling 2: what the docs must say where they tell a team how to register the server.
 
-const page = (name: string) => readFileSync(path.resolve(__dirname, "../docs", name), "utf8").replace(/\r\n/g, "\n");
 const COMMANDS = page("commands.md");
 const AI_CODER = page("ai-coder.md");
 const ROADMAP = page("development.md");
-const count = (text: string, needle: string) => text.split(needle).length - 1;
 
 describe("craftar mcp — docs/ and --help", () => {
   it("--help names the command's contract and its options", () => {
@@ -24,15 +21,15 @@ describe("craftar mcp — docs/ and --help", () => {
 
   it("the Commands row, the section, the registration snippet and the warning of Ruling 2 are there, once each", () => {
     expect(count(COMMANDS, "| `craftar mcp [--workspace <dir>] [--fetch] [--allow-writes]` |")).toBe(1);
-    expect(count(AI_CODER, "# Craftar inside the AI coder\n")).toBe(1);
+    expect(AI_CODER.startsWith("# Craftar inside the AI coder\n")).toBe(true);
     expect(count(AI_CODER, '{ "mcpServers": { "craftar": { "command": "craftar", "args": ["mcp"] } } }')).toBe(1);
     expect(count(AI_CODER, "**the names of every profile of the Forge and the workspace an ingredient was imported from**")).toBe(1);
     expect(count(COMMANDS, "unless `ref` is a full commit SHA")).toBe(1);
   });
 
   it("craftar mcp is no longer listed as not built, nor as a later item", () => {
-    expect(ROADMAP).not.toContain("`craftar ui`, `craftar mcp`) is not built yet");
-    expect(ROADMAP).not.toContain("`craftar mcp` + Claude Code");
+    expect(ALL_DOCS).not.toContain("`craftar ui`, `craftar mcp`) is not built yet");
+    expect(ALL_DOCS).not.toContain("`craftar mcp` + Claude Code");
     // `craftar ui` left both lists when it was built (spec 36): `test/ui-readme.test.ts` holds that half.
     // the roadmap still names the shipped command, and the results paragraph says what is left out
     expect(count(ROADMAP, "`craftar mcp` (a read-only MCP server: seven reading tools for an AI coder, over stdin and stdout);")).toBe(1);
@@ -44,7 +41,7 @@ describe("craftar mcp — docs/ and --help", () => {
     expect(count(COMMANDS, "| `craftar mcp revoke-writes [--workspace <dir>]` |")).toBe(1);
     expect(count(AI_CODER, "**Letting it write.**")).toBe(1);
     expect(count(page("upgrading.md"), "## to 0.35.0\n")).toBe(1);
-    expect(ROADMAP).not.toContain("writing tools for `craftar mcp` (`sync`, `add recipe`)");
-    expect(COMMANDS + AI_CODER).not.toContain("; it reads only.");
+    expect(ALL_DOCS).not.toContain("writing tools for `craftar mcp` (`sync`, `add recipe`)");
+    expect(ALL_DOCS).not.toContain("; it reads only.");
   });
 });

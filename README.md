@@ -27,7 +27,7 @@ Requires Node ≥ 22. To run it from a clone, see [Development](https://github.c
 
 ## Quick start
 
-This creates a Forge with one starter rule and a project that uses it. It needs `git` and the installed `craftar` command.
+This creates a Forge with one starter rule and a project that uses it. It needs the installed `craftar` command, and `git` with your name and email set.
 
 **1. Create the Forge and sync the first workspace.**
 
@@ -87,7 +87,7 @@ Not every tool has a place for every type of ingredient. `craftar targets` print
 | `craftar drift` | list hand edits, then discard them or promote them to the Forge |
 | `craftar doctor` | check this machine and the workspace |
 | `craftar workspaces` | list every synced workspace on this machine and its state |
-| `craftar ui` | open a local dashboard in the browser |
+| `craftar ui` | serve a local dashboard for your browser |
 | `craftar mcp` | let an AI coding tool ask about its workspace |
 
 There are more, for example to compare and merge variants in a Forge or to run local services. See [Commands](https://github.com/llima/craftar-cli/blob/main/docs/commands.md) for every command and flag, or run `craftar <command> --help`.
@@ -106,7 +106,7 @@ There are more, for example to compare and merge variants in a Forge or to run l
 
 ### Remote Forge
 
-A Forge can be a folder or a git URL, pinned to a tag, a branch or a commit. See [Remote Forge](https://github.com/llima/craftar-cli/blob/main/docs/remote-forge-and-ci.md#remote-forge) for access and caching, and [In CI](https://github.com/llima/craftar-cli/blob/main/docs/remote-forge-and-ci.md#in-ci) to check generated files in GitHub Actions or Azure Pipelines.
+A Forge can be a folder or a git URL. With a URL, a workspace can stay on a tag or a commit, or follow a branch. See [Remote Forge](https://github.com/llima/craftar-cli/blob/main/docs/remote-forge-and-ci.md#remote-forge) for access and caching, and [In CI](https://github.com/llima/craftar-cli/blob/main/docs/remote-forge-and-ci.md#in-ci) to check generated files in GitHub Actions or Azure Pipelines.
 
 ### Craftar inside the AI coder
 

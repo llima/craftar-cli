@@ -21,11 +21,13 @@ function anchors(rel: string): Set<string> {
     seen.set(slug, n + 1);
     out.add(n === 0 ? slug : `${slug}-${n}`);
   }
+  // The anchors set by hand, before a paragraph that is no heading.
+  for (const m of unfenced(read(rel)).matchAll(/<a id="([^"]+)"><\/a>/g)) out.add(m[1]);
   return out;
 }
 
 /** Every Markdown link destination outside fenced blocks and code spans. */
-const links = (rel: string): string[] => [...unfenced(read(rel)).replace(/(`+)(?!`).*?(?<!`)\1(?!`)/g, "`").matchAll(/\]\(([^)\s]+)\)/g)].map((m) => m[1]);
+const links = (rel: string): string[] => [...unfenced(read(rel)).replace(/(`+)(?!`).*?(?<!`)\1(?!`)/g, "`").matchAll(/\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)].map((m) => m[1]);
 
 describe("the README and docs/ link to files and headings that exist", () => {
   it.each(PAGES)("%s", (rel) => {
