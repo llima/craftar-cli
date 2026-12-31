@@ -157,17 +157,18 @@ describe("writes nothing (§11 item 13)", () => {
   });
 });
 
-describe("the README (spec 47 §10)", () => {
+describe("docs/ (spec 47 §10)", () => {
   it("Phase 2's shipped list ends with docs validate, Later no longer lists it, the Commands row says it", async () => {
-    // A Windows checkout holds the README with CRLF; every assertion below reads it as LF.
-    const readme = (await fs.readFile(path.join(__dirname, "..", "README.md"), "utf8")).replace(/\r\n/g, "\n");
-    const lines = readme.split("\n");
+    // A Windows checkout holds the pages with CRLF; every assertion below reads them as LF.
+    const page = async (name: string) => (await fs.readFile(path.join(__dirname, "..", "docs", name), "utf8")).replace(/\r\n/g, "\n");
+    const lines = (await page("development.md")).split("\n");
+    const commands = await page("commands.md");
     expect(lines.find((l) => l.startsWith("Phase 2"))!).toMatch(/`craftar docs validate` \([^)]*\)\.$/);
     expect(lines.find((l) => l.startsWith("Later:"))!).not.toContain("docs validate");
     // Since 1.0.0 the status line is a short paragraph (the user's ruling of 2026-11-06); the fact lives in the Commands row.
-    expect(lines.some((l) => l.startsWith("| `craftar docs validate [path] [--workspace <dir>] [--fetch] [--strict] [--json]` |"))).toBe(true);
-    expect(readme).toContain("### to 0.46.0");
-    expect(readme).toContain("`[path]`, relative to the workspace (not the current directory)");
+    expect(commands.split("\n").some((l) => l.startsWith("| `craftar docs validate [path] [--workspace <dir>] [--fetch] [--strict] [--json]` |"))).toBe(true);
+    expect(await page("upgrading.md")).toContain("## to 0.46.0\n");
+    expect(commands).toContain("`[path]`, relative to the workspace (not the current directory)");
     expect(runCli(["docs", "validate", "--help"]).stdout.replace(/\s+/g, " ")).toContain("[path], relative to the workspace (not the current directory)");
   });
 });

@@ -3,12 +3,13 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 // The user's ruling of 2026-11-02: Phase 1 and Phase 2 are closed; Later is unchanged.
-// A Windows checkout holds the README with CRLF; every assertion below reads it as LF.
-const README = readFileSync(path.resolve(__dirname, "../README.md"), "utf8").replace(/\r\n/g, "\n");
-const lines = README.split("\n");
+// A Windows checkout holds the pages with CRLF; every assertion below reads them as LF.
+const page = (name: string): string => readFileSync(path.resolve(__dirname, "../docs", name), "utf8").replace(/\r\n/g, "\n");
+const ROADMAP = page("development.md");
+const lines = ROADMAP.split("\n");
 const phase = (n: number): string => lines.find((l) => l.startsWith(`Phase ${n} `))!;
 
-describe("README — the roadmap with phases 1 and 2 closed", () => {
+describe("docs/development.md — the roadmap with phases 1 and 2 closed", () => {
   it("Phase 0, 1 and 2 read done, none reads in progress or has a Next:", () => {
     for (const n of [0, 1, 2]) {
       expect(phase(n)).toMatch(/^Phase \d — [a-z ]+ \(done\)/);
@@ -32,25 +33,22 @@ describe("README — the roadmap with phases 1 and 2 closed", () => {
 });
 
 
-// The user's ruling of 2026-11-06: the README status becomes a short paragraph.
-const STATUS = "> Status: **1.11.0** — phases 0, 1 and 2 done: the foundations, the client profile and the environment. `import`, `sync`, `status`, `diff`, `explain` and `ls` work end to end for the `claude-code` and `kiro` targets and are validated byte for byte against a real workspace (see *Oracle*); `agents-md` is emitted too, since 1.1.0 `cursor`, `copilot` and `agent-skills`, since 1.2.0 `codex` and `antigravity` (see *Targets*); `gemini`, emitted in 1.3.0, was removed in 1.4.0 (see *Compatibility*); since 1.5.0 `cursor`, `copilot`, `agent-skills`, `codex` and `antigravity` are validated in each tool, opened from its CLI on a synthetic workspace (see *Validated in each tool*); since 1.6.0 `opencode` is emitted, `mvp` (see *Targets*); since 1.7.0 `craftar setup` creates a new Forge, its first commit and the workspaces on it (see *Commands*); since 1.8.0 `drift promote` repoints a recipe of the profile's own folder that cites the base of a new variant, where it refused (see *Commands*); since 1.9.0 `status` names a newer `vX.Y.Z` tag of a remote Forge than the workspace's `ref` (see *Commands*); since 1.10.0 `doctor` warns when a hook's registration starts a program that is not on `PATH` (see *Commands*); since 1.11.0 a skill's files that a local Forge's git ignores are left out of `sync` and `import` (see *Upgrading*). A Forge declares the `schema:` it needs, from 1 to 18, each level opt-in and refused by an older craftar. Every command is in *Commands*, what each release changed is in *Upgrading*, and what 1.0.0 promises to keep stable is in *Compatibility*.";
-const h2 = lines.filter((l) => l.startsWith("## "));
+// The version line is at most one line (the owner's ruling of 2026-12-31); the status paragraph it replaced is in docs/upgrading.md.
+const README = page("../README.md");
+const UPGRADING = page("upgrading.md");
 
-describe("README — 1.0.0", () => {
-  it("the status line is the 1.0.0 paragraph", () => {
-    expect(lines[4]).toBe(STATUS);
-  });
-
-  it("one Compatibility section, between the Roadmap and Upgrading", () => {
-    expect(h2.filter((l) => l === "## Compatibility")).toHaveLength(1);
-    expect(h2[h2.indexOf("## Compatibility") - 1]).toBe("## Roadmap (from the functional spec)");
-    expect(h2[h2.indexOf("## Compatibility") + 1]).toBe("## Upgrading");
+describe("README and docs/ — 1.0.0", () => {
+  it("the README states the version and its stability in one line, before the idea", () => {
+    const readme = README.split("\n");
+    const at = readme.findIndex((l) => l.startsWith("Current version: "));
+    expect(readme[at]).toMatch(/^Current version: \*\*1\.11\.0\*\*\. Stable since 1\.0\.0, /);
+    expect(at).toBeLessThan(readme.indexOf("## The idea"));
+    expect(readme.filter((l) => l.startsWith("> Status:"))).toEqual([]);
+    expect(UPGRADING.split("\n").filter((l) => l.startsWith("> Status: **1.11.0**"))).toHaveLength(1);
   });
 
   it("it states the four promises, what is outside, the bytes rule and every Forge schema", () => {
-    const compatStart = README.indexOf("## Compatibility");
-    const compatEnd = README.indexOf("\n## ", compatStart + 1);
-    const compat = README.slice(compatStart, compatEnd);
+    const compat = page("compatibility.md");
     expect(compat).toContain("semantic versioning");
     expect(compat).toContain("**Commands, flags and exit codes**");
     expect(compat).toContain("**The tooling contracts**");
@@ -73,14 +71,12 @@ describe("README — 1.0.0", () => {
   });
 
   it("Upgrading opens with to 1.11.0", () => {
-    const upgradingStart = README.indexOf("## Upgrading");
-    const afterUpgrading = README.slice(upgradingStart);
-    const firstTo = afterUpgrading.split("\n").find((l) => l.startsWith("### to "));
-    expect(firstTo).toBe("### to 1.11.0");
-    expect(README).toContain("- **Nothing changes**: no generated byte, lock, Forge schema, `--json` key, command, flag or exit code.");
+    const firstTo = UPGRADING.split("\n").find((l) => l.startsWith("## to "));
+    expect(firstTo).toBe("## to 1.11.0");
+    expect(UPGRADING).toContain("- **Nothing changes**: no generated byte, lock, Forge schema, `--json` key, command, flag or exit code.");
   });
 
   it("the roadmap says 1.0.0 closes the three phases, Later unchanged", () => {
-    expect(README).toContain("craftar 1.0.0 closes phases 0, 1 and 2; *Later* is what comes next.");
+    expect(ROADMAP).toContain("craftar 1.0.0 closes phases 0, 1 and 2; *Later* is what comes next.");
   });
 });

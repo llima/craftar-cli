@@ -270,13 +270,15 @@ describe("templates --help", () => {
     expect(flat(install.stdout)).toContain("print each dotnet new install line; run nothing (needs no dotnet)");
     for (const flag of ["--dry-run", "--force", "--interactive", "--workspace <dir>", "--offline"]) expect(install.stdout).toContain(flag);
   });
-  it("craftar --help lists the group, and the README names both commands", async () => {
+  it("craftar --help lists the group, and the docs name both commands", async () => {
     expect(runCli(["--help"], { env: NO_DOTNET }).stdout).toMatch(/\n\s+templates\b/);
-    const readme = await fs.readFile(path.resolve(__dirname, "..", "README.md"), "utf8");
-    expect(readme).toContain("`craftar templates list [--json] [--workspace <dir>] [--offline]`");
-    expect(readme).toContain("`craftar templates install [--dry-run] [--force] [--interactive] [--workspace <dir>] [--offline]`");
-    expect(readme).toContain("## Project templates");
-    expect(readme).toContain("dotnet new uninstall <package>");
+    const page = (name: string) => fs.readFile(path.resolve(__dirname, "..", "docs", name), "utf8");
+    const commands = await page("commands.md");
+    const templates = await page("project-templates.md");
+    expect(commands).toContain("`craftar templates list [--json] [--workspace <dir>] [--offline]`");
+    expect(commands).toContain("`craftar templates install [--dry-run] [--force] [--interactive] [--workspace <dir>] [--offline]`");
+    expect(templates).toContain("# Project templates");
+    expect(templates).toContain("dotnet new uninstall <package>");
   });
 });
 

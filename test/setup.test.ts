@@ -74,9 +74,9 @@ describe("setupForgeFiles (§5.1, §5.2)", () => {
     expect(by.get("ingredients/.gitkeep")).toBe("");
   });
 
-  it("README lists every schema level of the CLI README's Compatibility table", async () => {
-    const readme = await fs.readFile(path.join(__dirname, "..", "README.md"), "utf8");
-    const rows = [...readme.matchAll(/^\| `(\d+)` \| (.+?) \| [^|]+ \|$/gm)].map((m) => Number(m[1]));
+  it("README lists every schema level of the table in docs/compatibility.md", async () => {
+    const page = await fs.readFile(path.join(__dirname, "..", "docs", "compatibility.md"), "utf8");
+    const rows = [...page.matchAll(/^\| `(\d+)` \| (.+?) \| [^|]+ \|$/gm)].map((m) => Number(m[1]));
     expect(rows.length).toBeGreaterThan(10);
     expect(SCHEMA_LEVELS.map((l) => l.level)).toEqual(rows.filter((n) => n >= 2));
     const text = setupForgeFiles({ name: "f", profile: "acme", targets: ["claude-code"], starter: true }).find((f) => f.path === "README.md")!.text;
@@ -130,9 +130,9 @@ describe("rulesReachNoFile (S12)", () => {
 });
 
 describe("TARGET_STATES (§4.5)", () => {
-  it("labels opencode as the README tags it and every other target working", async () => {
-    const readme = await fs.readFile(path.join(__dirname, "..", "README.md"), "utf8");
-    expect(readme).toMatch(/^\*\*opencode\*\* \(`mvp`/m);
+  it("labels opencode as docs/targets.md tags it and every other target working", async () => {
+    const page = await fs.readFile(path.join(__dirname, "..", "docs", "targets.md"), "utf8");
+    expect(page).toMatch(/^\*\*opencode\*\* \(`mvp`/m);
     for (const t of TARGETS) expect(TARGET_STATES[t]).toBe(t === "opencode" ? "mvp" : "working");
   });
 });
